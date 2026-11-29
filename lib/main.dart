@@ -1,0 +1,272 @@
+import 'package:flutter/material.dart';
+import 'api.dart';
+import 'social.dart';
+import 'theme.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  try {
+    await api.restore();
+  } catch (_) {}
+  runApp(const MainApp());
+}
+
+class MainApp extends StatelessWidget {
+  const MainApp({super.key});
+
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+        title: 'LIVEZA',
+        theme: buildTheme(Brightness.light),
+        home: ValueListenableBuilder(
+          valueListenable: api.user,
+          builder: (_, user, _) => switch (user) {
+            null => const AuthScreen(),
+            {'emailVerifiedAt': null} => VerifyEmailScreen(email: '${user['email']}'),
+            _ => Shell(user: user),
+          },
+        ),
+      );
+}
+
+/// Envoltorio común: deshabilita mientras carga, muestra el error y deja el resto a la pantalla.
+mixin Busy<T extends StatefulWidget> on State<T> {
+  bool loading = false;
+  String? error;
+
+  Future<void> run(Future<void> Function() action) async {
+    setState(() {
+      loading = true;
+      error = null;
+    });
+    try {
+      await action();
+    } catch (e) {
+      if (mounted) setState(() => error = errorText(e));
+    } finally {
+      if (mounted) setState(() => loading = false);
+    }
+  }
+
+  Widget errorLine(BuildContext context) => error == null
+      ? const SizedBox.shrink()
+      : Padding(
+          padding: const EdgeInsets.only(top: 12),
+          child: Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error), semanticsLabel: 'Error: $error'),
+        );
+
+  Widget submit(String label, VoidCallback? onPressed) => FilledButton(
+        onPressed: loading ? null : onPressed,
+        child: loading
+            ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2))
+            : Text(label),
+      );
+}
+
+const _codeField = InputDecoration(labelText: 'Código de 6 dígitos', counterText: '');
+
+class AuthScreen extends StatefulWidget {
+  const AuthScreen({super.key});
+  @override
+  State<AuthScreen> createState() => _AuthScreenState();
+}
+
+class _AuthScreenState extends State<AuthScreen> with Busy {
+  final _email = TextEditingController();
+  final _pass = TextEditingController();
+  final _name = TextEditingController();
+  final _username = TextEditingController();
+  final _otp = TextEditingController();
+  bool _register = false, _terms = false, _needOtp = false;
+
+  Future<void> _submit() => run(() async {
+        final email = _email.text.trim();
+        if (_register) {
+          final u = _username.text.trim();
+          await api.register(
+              email: email, password: _pass.text, fullName: _name.text.trim(), username: u.isEmpty ? null : u);
+          return;
+        }
+        try {
+          await api.login(email, _pass.text, otp: _needOtp ? _otp.text.trim() : null);
+        } on ApiException catch (e) {
+          if (e.code == 'MFA_REQUIRED') setState(() => _needOtp = true);
+          rethrow;
+        }
+      });
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        body: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: AutofillGroup(
+              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Text('liveza', textAlign: TextAlign.center, style: display(40, weight: FontWeight.w800)),
+                const Text('Videos, comunidades y compras en vivo', textAlign: TextAlign.center, style: TextStyle(color: muted)),
+                const SizedBox(height: 24),
+                if (_register) ...[
+                  TextField(controller: _name, decoration: const InputDecoration(labelText: 'Nombre completo')),
+                  const SizedBox(height: 12),
+                  TextField(controller: _username, decoration: const InputDecoration(labelText: 'Usuario (opcional)')),
+                  const SizedBox(height: 12),
+                ],
+                TextField(
+                    controller: _email,
+                    keyboardType: TextInputType.emailAddress,
+                    autofillHints: const [AutofillHints.email],
+                    decoration: const InputDecoration(labelText: 'Correo')),
+                const SizedBox(height: 12),
+                TextField(
+                    controller: _pass,
+                    obscureText: true,
+                    autofillHints: [_register ? AutofillHints.newPassword : AutofillHints.password],
+                    decoration: InputDecoration(
+                        labelText: 'Contraseña',
+                        helperText: _register ? 'Mínimo 8, con mayúscula, minúscula y número o símbolo' : null),
+                    onSubmitted: (_) => _submit()),
+                if (_needOtp && !_register) ...[
+                  const SizedBox(height: 12),
+                  TextField(
+                      controller: _otp,
+                      keyboardType: TextInputType.number,
+                      maxLength: 6,
+                      autofocus: true,
+                      autofillHints: const [AutofillHints.oneTimeCode],
+                      decoration: _codeField.copyWith(labelText: 'Código de tu app autenticadora')),
+                ],
+                if (_register)
+                  CheckboxListTile(
+                    value: _terms,
+                    onChanged: (v) => setState(() => _terms = v ?? false),
+                    contentPadding: EdgeInsets.zero,
+                    controlAffinity: ListTileControlAffinity.leading,
+                    // ponytail: falta enlazar los textos legales cuando existan (Documento §12.4).
+                    title: const Text('Acepto los Términos y la Política de privacidad'),
+                  ),
+                errorLine(context),
+                const SizedBox(height: 24),
+                submit(_register ? 'Crear cuenta' : 'Ingresar', _register && !_terms ? null : _submit),
+                if (!_register)
+                  TextButton(
+                      onPressed: loading
+                          ? null
+                          : () => Navigator.of(context)
+                              .push(MaterialPageRoute(builder: (_) => ForgotPasswordScreen(email: _email.text.trim()))),
+                      child: const Text('¿Olvidaste tu contraseña?')),
+                TextButton(
+                    onPressed: loading
+                        ? null
+                        : () => setState(() {
+                              _register = !_register;
+                              _needOtp = false;
+                              error = null;
+                            }),
+                    child: Text(_register ? '¿Ya tienes cuenta? Ingresa' : '¿No tienes cuenta? Regístrate')),
+              ]),
+            ),
+          ),
+        ),
+      );
+}
+
+class VerifyEmailScreen extends StatefulWidget {
+  const VerifyEmailScreen({super.key, required this.email});
+  final String email;
+  @override
+  State<VerifyEmailScreen> createState() => _VerifyEmailScreenState();
+}
+
+class _VerifyEmailScreenState extends State<VerifyEmailScreen> with Busy {
+  final _code = TextEditingController();
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('Verifica tu correo'), actions: [
+          IconButton(tooltip: 'Cerrar sesión', icon: const Icon(Icons.logout), onPressed: api.logout),
+        ]),
+        body: ListView(padding: const EdgeInsets.all(24), children: [
+          Text('Te enviamos un código a ${widget.email}. Vence en 15 minutos.'),
+          const SizedBox(height: 16),
+          TextField(
+              controller: _code,
+              keyboardType: TextInputType.number,
+              maxLength: 6,
+              autofocus: true,
+              autofillHints: const [AutofillHints.oneTimeCode],
+              decoration: _codeField,
+              onSubmitted: (_) => run(() => api.verifyEmail(_code.text.trim()))),
+          errorLine(context),
+          const SizedBox(height: 16),
+          submit('Verificar', () => run(() => api.verifyEmail(_code.text.trim()))),
+          TextButton(
+              onPressed: loading
+                  ? null
+                  : () => run(() async {
+                        await api.resendVerification();
+                        if (!context.mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Te enviamos un código nuevo')));
+                      }),
+              child: const Text('Reenviar código')),
+        ]),
+      );
+}
+
+class ForgotPasswordScreen extends StatefulWidget {
+  const ForgotPasswordScreen({super.key, this.email = ''});
+  final String email;
+  @override
+  State<ForgotPasswordScreen> createState() => _ForgotPasswordScreenState();
+}
+
+class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> with Busy {
+  late final _email = TextEditingController(text: widget.email);
+  final _code = TextEditingController();
+  final _pass = TextEditingController();
+  bool _sent = false;
+
+  Future<void> _send() => run(() async {
+        await api.forgotPassword(_email.text.trim());
+        if (mounted) setState(() => _sent = true);
+      });
+
+  Future<void> _reset() => run(() async {
+        final messenger = ScaffoldMessenger.of(context), nav = Navigator.of(context);
+        await api.resetPassword(_email.text.trim(), _code.text.trim(), _pass.text);
+        messenger.showSnackBar(const SnackBar(content: Text('Contraseña actualizada. Ingresa con la nueva.')));
+        nav.pop();
+      });
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('Recuperar contraseña')),
+        body: ListView(padding: const EdgeInsets.all(24), children: [
+          TextField(
+              controller: _email,
+              enabled: !_sent,
+              keyboardType: TextInputType.emailAddress,
+              autofillHints: const [AutofillHints.email],
+              decoration: const InputDecoration(labelText: 'Correo')),
+          if (_sent) ...[
+            const SizedBox(height: 12),
+            const Text('Si el correo está registrado, te llegó un código.'),
+            const SizedBox(height: 12),
+            TextField(
+                controller: _code,
+                keyboardType: TextInputType.number,
+                maxLength: 6,
+                autofillHints: const [AutofillHints.oneTimeCode],
+                decoration: _codeField),
+            TextField(
+                controller: _pass,
+                obscureText: true,
+                autofillHints: const [AutofillHints.newPassword],
+                decoration: const InputDecoration(
+                    labelText: 'Nueva contraseña', helperText: 'Mínimo 8, con mayúscula, minúscula y número o símbolo')),
+          ],
+          errorLine(context),
+          const SizedBox(height: 24),
+          submit(_sent ? 'Cambiar contraseña' : 'Enviar código', _sent ? _reset : _send),
+        ]),
+      );
+}
