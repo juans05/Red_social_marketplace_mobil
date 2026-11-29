@@ -63,14 +63,18 @@ String left(DateTime until) {
 
 Widget productImage(Json p, {double? w, double? h, double radius = 14}) {
   final imgs = (p['images'] as List?) ?? const [];
+  final noPhoto = DecoratedBox(
+    decoration: BoxDecoration(gradient: gradientFor('${p['id']}')),
+    child: const Center(child: Icon(Icons.shopping_bag_rounded, color: Colors.white)),
+  );
   return ClipRRect(
     borderRadius: BorderRadius.circular(radius),
     child: SizedBox(
       width: w,
       height: h,
       child: imgs.isEmpty
-          ? const ColoredBox(color: line, child: Icon(Icons.checkroom, color: muted))
-          : Image.network(imgs.first as String, fit: BoxFit.cover, errorBuilder: (_, _, _) => const ColoredBox(color: line)),
+          ? noPhoto
+          : Image.network(imgs.first as String, fit: BoxFit.cover, errorBuilder: (_, _, _) => noPhoto),
     ),
   );
 }

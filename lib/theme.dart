@@ -119,7 +119,27 @@ class LiveBadge extends StatelessWidget {
       );
 }
 
-/// Avatar con inicial cuando no hay foto.
+// Degradados vivos con ícono blanco legible (≥ 3:1) para quien no tiene foto o portada.
+const _gradients = [
+  [Color(0xFFFF5B35), Color(0xFFE11D48)],
+  [Color(0xFFEC4899), Color(0xFF7C3AED)],
+  [Color(0xFF0D9488), Color(0xFF16A34A)],
+  [Color(0xFF2563EB), Color(0xFF7C3AED)],
+  [Color(0xFFF97316), Color(0xFFDB2777)],
+  [Color(0xFF0891B2), Color(0xFF2563EB)],
+];
+const _avatarIcons = [
+  Icons.face_retouching_natural, Icons.pets, Icons.star_rounded, Icons.bolt_rounded, Icons.local_florist,
+  Icons.music_note_rounded, Icons.palette_rounded, Icons.rocket_launch_rounded, Icons.sports_esports_rounded, Icons.favorite_rounded,
+];
+// Estable entre sesiones: la misma persona siempre tiene el mismo color e ícono.
+int _seed(String s) => s.codeUnits.fold(7, (h, c) => (h * 31 + c) & 0x7fffffff);
+LinearGradient gradientFor(String seed) {
+  final g = _gradients[_seed(seed) % _gradients.length];
+  return LinearGradient(colors: g, begin: Alignment.topLeft, end: Alignment.bottomRight);
+}
+
+/// Foto de perfil; sin foto, un degradado con ícono propio de cada persona.
 class Avatar extends StatelessWidget {
   const Avatar({super.key, required this.user, this.size = 40});
   final Map<String, dynamic>? user;
@@ -127,12 +147,56 @@ class Avatar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final url = user?['avatarUrl'] as String?;
-    final name = '${user?['displayName'] ?? user?['username'] ?? '?'}';
-    return CircleAvatar(
-      radius: size / 2,
-      backgroundColor: line,
-      foregroundImage: url == null ? null : NetworkImage(url),
-      child: Text(name.isEmpty ? '?' : name.characters.first.toUpperCase(), style: TextStyle(color: ink, fontWeight: FontWeight.w700, fontSize: size * 0.4)),
+    final seed = '${user?['id'] ?? user?['username'] ?? '?'}';
+    final name = '${user?['displayName'] ?? user?['username'] ?? ''}';
+    final icon = DecoratedBox(
+      decoration: BoxDecoration(gradient: gradientFor(seed)),
+      child: Center(child: Icon(_avatarIcons[_seed(seed) % _avatarIcons.length], color: Colors.white, size: size * 0.55)),
+    );
+    return Semantics(
+      label: name.isEmpty ? 'Foto de perfil' : 'Foto de $name',
+      image: true,
+      child: ClipOval(
+        child: SizedBox.square(
+          dimension: size,
+          child: url == null
+              ? icon
+              : Image.network(url, fit: BoxFit.cover, errorBuilder: (_, _, _) => icon, loadingBuilder: (_, w, p) => p == null ? w : icon),
+        ),
+      ),
+    );
+  }
+}
+
+const _topicIcons = <String, IconData>{
+  'tej': Icons.gesture, 'cost': Icons.content_cut, 'moda': Icons.checkroom, 'ropa': Icons.checkroom,
+  'cocin': Icons.restaurant, 'comid': Icons.restaurant, 'reposter': Icons.cake, 'música': Icons.music_note_rounded, 'musica': Icons.music_note_rounded,
+  'fit': Icons.fitness_center, 'gym': Icons.fitness_center, 'yoga': Icons.self_improvement, 'belleza': Icons.face_retouching_natural,
+  'maquill': Icons.brush, 'foto': Icons.photo_camera, 'video': Icons.videocam_rounded, 'negocio': Icons.storefront, 'emprend': Icons.storefront,
+  'venta': Icons.sell, 'tecno': Icons.computer, 'program': Icons.code, 'juego': Icons.sports_esports_rounded, 'gamer': Icons.sports_esports_rounded,
+  'arte': Icons.palette_rounded, 'dibujo': Icons.draw, 'viaj': Icons.flight_takeoff, 'mascota': Icons.pets, 'perro': Icons.pets, 'gato': Icons.pets,
+  'plant': Icons.local_florist, 'jard': Icons.local_florist, 'baile': Icons.nightlife, 'idioma': Icons.translate, 'inglés': Icons.translate,
+  'mamá': Icons.child_friendly, 'bebé': Icons.child_friendly, 'deporte': Icons.sports_soccer, 'fútbol': Icons.sports_soccer, 'futbol': Icons.sports_soccer,
+};
+
+/// Portada de comunidad sin imagen: degradado con un ícono según el tema del nombre.
+class TopicTile extends StatelessWidget {
+  const TopicTile({super.key, required this.seed, required this.name, this.size = 56, this.radius = 14, this.aspect = 1});
+  final String seed, name;
+  final double size, radius, aspect;
+  @override
+  Widget build(BuildContext context) {
+    final n = name.toLowerCase();
+    final icon = _topicIcons.entries.firstWhere((e) => n.contains(e.key), orElse: () => const MapEntry('', Icons.groups_rounded)).value;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(radius),
+      child: AspectRatio(
+        aspectRatio: aspect,
+        child: DecoratedBox(
+          decoration: BoxDecoration(gradient: gradientFor(seed)),
+          child: Center(child: Icon(icon, color: Colors.white, size: size * 0.5, semanticLabel: name)),
+        ),
+      ),
     );
   }
 }

@@ -78,9 +78,10 @@ class _CommunitiesScreenState extends State<CommunitiesScreen> with Busy {
           if (!widget.pickToPost)
             Padding(
               padding: const EdgeInsets.only(right: 12),
-              child: ActionChip(
-                avatar: const Icon(Icons.add, size: 18),
-                label: const Text('Crear'),
+              child: IconButton.filled(
+                tooltip: 'Crear comunidad',
+                style: IconButton.styleFrom(backgroundColor: coral, foregroundColor: ink),
+                icon: const Icon(Icons.group_add_rounded),
                 onPressed: () async {
                   final c = await Navigator.of(context).push<Json>(MaterialPageRoute(builder: (_) => const CommunityForm()));
                   if (c != null) {
@@ -129,7 +130,7 @@ class _CommunitiesScreenState extends State<CommunitiesScreen> with Busy {
                   width: 56,
                   height: 56,
                   child: c['coverUrl'] == null
-                      ? ColoredBox(color: line, child: Center(child: Text('${c['name']}'.characters.first, style: display(22))))
+                      ? TopicTile(seed: '${c['id']}', name: '${c['name']}')
                       : Image.network(c['coverUrl'] as String, fit: BoxFit.cover),
                 ),
               ),
@@ -266,7 +267,9 @@ class _CommunityScreenState extends State<CommunityScreen> with Busy {
               ),
         body: me == null
             ? ListView(padding: const EdgeInsets.all(20), children: [
-                if (c['coverUrl'] != null) ClipRRect(borderRadius: card, child: AspectRatio(aspectRatio: 2, child: Image.network(c['coverUrl'] as String, fit: BoxFit.cover))),
+                c['coverUrl'] != null
+                    ? ClipRRect(borderRadius: card, child: AspectRatio(aspectRatio: 2, child: Image.network(c['coverUrl'] as String, fit: BoxFit.cover)))
+                    : TopicTile(seed: '${c['id']}', name: '${c['name']}', size: 160, radius: 20, aspect: 2),
                 const SizedBox(height: 16),
                 Text('${c['name']}', style: display(26)),
                 const SizedBox(height: 6),

@@ -51,7 +51,7 @@ class _ShellState extends State<Shell> {
             destinations: [
               const NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home), label: 'Inicio'),
               const NavigationDestination(icon: Icon(Icons.search), label: 'Explorar'),
-              const NavigationDestination(icon: Icon(Icons.groups_outlined), selectedIcon: Icon(Icons.groups), label: 'Comunidades'),
+              const NavigationDestination(icon: Icon(Icons.groups_outlined), selectedIcon: Icon(Icons.groups), label: 'Comunidad', tooltip: 'Comunidades'),
               NavigationDestination(
                 icon: Badge(isLabelVisible: n > 0, label: Text('$n'), backgroundColor: coral, textColor: ink, child: const Icon(Icons.shopping_bag_outlined)),
                 selectedIcon: Badge(isLabelVisible: n > 0, label: Text('$n'), backgroundColor: coral, textColor: ink, child: const Icon(Icons.shopping_bag)),
@@ -91,24 +91,48 @@ class _HomeScreenState extends State<HomeScreen> {
           titleSpacing: 16,
           title: Row(children: [
             Text('liveza', style: display(24, weight: FontWeight.w800)),
-            const Spacer(),
-            SegmentedButton<bool>(
-              showSelectedIcon: false,
-              style: SegmentedButton.styleFrom(
-                selectedBackgroundColor: ink,
-                selectedForegroundColor: Colors.white,
-                side: const BorderSide(color: line),
-                visualDensity: VisualDensity.compact,
+            // En teléfonos angostos se achica en vez de cortar el texto.
+            Expanded(
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Container(
+                  padding: const EdgeInsets.all(3),
+                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(999), border: Border.all(color: line)),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    for (final (label, shop) in [('Siguiendo', false), ('Compras', true)])
+                      Semantics(
+                        selected: _shop == shop,
+                        button: true,
+                        child: Material(
+                          color: _shop == shop ? ink : Colors.transparent,
+                          shape: const StadiumBorder(),
+                          child: InkWell(
+                            customBorder: const StadiumBorder(),
+                            onTap: () => setState(() => _shop = shop),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                              child: Text(label, maxLines: 1, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: _shop == shop ? Colors.white : muted)),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ]),
+                ),
               ),
-              segments: const [ButtonSegment(value: false, label: Text('Siguiendo')), ButtonSegment(value: true, label: Text('Compras'))],
-              selected: {_shop},
-              onSelectionChanged: (s) => setState(() => _shop = s.first),
+              ),
             ),
           ]),
           actions: [
             Padding(
               padding: const EdgeInsets.only(right: 12),
-              child: ActionChip(avatar: const Icon(Icons.add, size: 18), label: const Text('Crear'), onPressed: () => showCreateSheet(context)),
+              child: IconButton.filled(
+                tooltip: 'Crear',
+                style: IconButton.styleFrom(backgroundColor: coral, foregroundColor: ink),
+                icon: const Icon(Icons.add_rounded, size: 26),
+                onPressed: () => showCreateSheet(context),
+              ),
             ),
           ],
         ),
