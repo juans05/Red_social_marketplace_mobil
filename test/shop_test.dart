@@ -4,9 +4,10 @@ import 'package:liveza_mobile/live.dart';
 import 'package:liveza_mobile/shop.dart';
 
 void main() {
-  testWidgets('"Separar" stays disabled until a size is chosen', (t) async {
-    final product = {'id': 'p1', 'title': 'Chompa de alpaca', 'price': '120.00', 'stock': 2, 'images': [], 'options': ['S', 'M']};
-    await t.pumpWidget(MaterialApp(home: Builder(builder: (c) => TextButton(onPressed: () => showHoldSheet(c, product), child: const Text('abrir')))));
+  final product = {'id': 'p1', 'title': 'Chompa de alpaca', 'price': '120.00', 'stock': 2, 'images': [], 'options': ['S', 'M']};
+
+  testWidgets('in a LIVE, "Separar" stays disabled until a size is chosen', (t) async {
+    await t.pumpWidget(MaterialApp(home: Builder(builder: (c) => TextButton(onPressed: () => showHoldSheet(c, product, liveId: 'l1'), child: const Text('abrir')))));
     await t.tap(find.text('abrir'));
     await t.pumpAndSettle();
     FilledButton separar() => t.widget<FilledButton>(find.widgetWithText(FilledButton, 'Separar 30 min'));
@@ -15,6 +16,17 @@ void main() {
     await t.pump();
     expect(separar().onPressed, isNotNull);
     expect(find.textContaining('Nadie ve qué separaste'), findsOneWidget);
+  });
+
+  testWidgets('outside a LIVE the same sheet adds to the cart', (t) async {
+    await t.pumpWidget(MaterialApp(home: Builder(builder: (c) => TextButton(onPressed: () => showHoldSheet(c, product), child: const Text('abrir')))));
+    await t.tap(find.text('abrir'));
+    await t.pumpAndSettle();
+    FilledButton add() => t.widget<FilledButton>(find.widgetWithText(FilledButton, 'Agregar al carrito'));
+    expect(add().onPressed, isNull);
+    await t.tap(find.text('S'));
+    await t.pump();
+    expect(add().onPressed, isNotNull);
   });
 
   testWidgets('the live catalog labels each product state in words', (t) async {
