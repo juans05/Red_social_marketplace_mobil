@@ -184,7 +184,7 @@ class _HomeScreenState extends State<HomeScreen> {
               ValueListenableBuilder(
                 valueListenable: holdsCount,
                 builder: (_, n, _) => IconButton(
-                  tooltip: n > 0 ? 'Separados, $n' : 'Separados',
+                  tooltip: n > 0 ? 'Carrito, $n' : 'Carrito',
                   icon: Badge(
                     isLabelVisible: n > 0,
                     label: Text('$n'),
@@ -1222,7 +1222,7 @@ class _MyProfileScreenState extends State<MyProfileScreen> with Busy {
                       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                         Text(seller ? 'Mi tienda' : 'Vender en LIVEZA', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
                         const SizedBox(height: 2),
-                        Text(seller ? '$views vistas en tus videos publicados' : 'Abre tu tienda y vende en tus LIVE', style: const TextStyle(color: muted)),
+                        Text(seller ? '$views vistas en tus videos publicados' : 'Abre tu tienda y vende siempre o en vivo', style: const TextStyle(color: muted)),
                       ]),
                     ),
                     const Icon(Icons.chevron_right_rounded, color: muted),
@@ -1353,7 +1353,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ('Cómo usas LIVEZA', [
         (Icons.favorite_border_rounded, 'Notificaciones', null, () => push(const NotificationsScreen())),
         (Icons.stars_rounded, 'Amigos y súper amigos', 'Quienes se siguen mutuamente contigo', () => push(const FriendsScreen())),
-        (Icons.shopping_bag_outlined, 'Separados', 'Lo que separaste en un LIVE', () => push(const HoldsScreen(active: true))),
+        (Icons.shopping_bag_outlined, 'Carrito', 'Lo que agregaste o separaste en un LIVE', () => push(const HoldsScreen(active: true))),
         (Icons.receipt_long_outlined, 'Mis compras', null, () => push(const MyOrdersScreen())),
         (Icons.block_rounded, 'Bloqueados y silenciados', null, () => push(const BlocksScreen())),
       ]),

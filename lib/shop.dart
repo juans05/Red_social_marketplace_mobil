@@ -28,6 +28,8 @@ String orderNotice(String status) => switch (status) {
       'PENDING_PAYMENT' => 'Hay un pedido esperando pago',
       'PAYMENT_UNDER_REVIEW' => 'Recibiste un comprobante para revisar',
       'PAID' => 'La tienda confirmó tu pago',
+      'PROCESSING' => 'La tienda está preparando tu pedido',
+      'SHIPPED' => 'Tu pedido va en camino o está listo para recoger',
       'FULFILLED' => 'Tu pedido fue entregado',
       'CANCELLED' => 'Un pedido fue cancelado',
       _ => 'Tu pedido cambió de estado',
@@ -37,6 +39,8 @@ const orderStatus = {
   'PENDING_PAYMENT': ('Falta pagar', Color(0xFFFFF1EC), ink),
   'PAYMENT_UNDER_REVIEW': ('En revisión', Color(0xFFFFF7E0), ink),
   'PAID': ('Pagado', greenBg, green),
+  'PROCESSING': ('Preparando', Color(0xFFFFF7E0), ink),
+  'SHIPPED': ('En camino', Color(0xFFE8F0FE), blue),
   'FULFILLED': ('Entregado', greenBg, green),
   'CANCELLED': ('Cancelado', line, muted),
 };
@@ -90,7 +94,7 @@ Future<void> openWhatsApp(BuildContext context, String? number, String text) asy
 
 // ======================= Compras (Inicio) =======================
 
-/// LIVEs de venta al aire y acceso a las tiendas.
+/// Catálogo de todas las tiendas, con búsqueda, y los LIVEs de venta al aire arriba.
 class ShopHome extends StatefulWidget {
   const ShopHome({super.key});
   @override
@@ -98,7 +102,11 @@ class ShopHome extends StatefulWidget {
 }
 
 class _ShopHomeState extends State<ShopHome> with Busy {
-  List<Json> _lives = [];
+  List<Json> _lives = [], _products = [];
+  String? _cursor;
+  bool _done = false;
+  final _q = TextEditingController();
+  Timer? _debounce;
 
   @override
   void initState() {
@@ -106,29 +114,157 @@ class _ShopHomeState extends State<ShopHome> with Busy {
     _load();
   }
 
-  Future<void> _load() => run(() async => _lives = ((await api.request('GET', '/lives?mode=COMMERCE')) as List).cast<Json>());
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _q.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() => run(() async {
+        final q = _q.text.trim();
+        final r = await Future.wait([
+          api.request('GET', '/lives?mode=COMMERCE'),
+          api.request('GET', '/products${q.isEmpty ? '' : '?q=${Uri.encodeQueryComponent(q)}'}'),
+        ]);
+        _lives = (r[0] as List).cast<Json>();
+        final page = r[1] as Json;
+        _products = (page['items'] as List).cast<Json>();
+        _cursor = page['nextCursor'] as String?;
+        _done = _cursor == null;
+      });
+
+  Future<void> _more() async {
+    if (loading || _done) return;
+    final q = _q.text.trim();
+    final page = await api.request('GET', '/products?cursor=$_cursor${q.isEmpty ? '' : '&q=${Uri.encodeQueryComponent(q)}'}') as Json;
+    if (!mounted) return;
+    setState(() {
+      _products.addAll((page['items'] as List).cast<Json>());
+      _cursor = page['nextCursor'] as String?;
+      _done = _cursor == null;
+    });
+  }
 
   @override
   Widget build(BuildContext context) => RefreshIndicator(
         onRefresh: _load,
-        child: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
-          Text('Comprar en vivo', style: display(22)),
-          const SizedBox(height: 4),
-          const Text('Separa lo que te guste y paga todo junto al final.', style: TextStyle(color: muted)),
-          errorLine(context),
-          const SizedBox(height: 12),
-          if (!loading && _lives.isEmpty)
-            const Card(
-              child: Padding(
-                padding: EdgeInsets.all(24),
-                child: Text('Ahora no hay tiendas en vivo. Vuelve más tarde o sigue a tus tiendas para enterarte cuando empiecen.',
-                    textAlign: TextAlign.center, style: TextStyle(color: muted)),
+        child: NotificationListener<ScrollNotification>(
+          onNotification: (n) {
+            if (n.metrics.extentAfter < 400) _more();
+            return false;
+          },
+          child: CustomScrollView(slivers: [
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+              sliver: SliverList.list(children: [
+                TextField(
+                  controller: _q,
+                  textInputAction: TextInputAction.search,
+                  onChanged: (_) {
+                    _debounce?.cancel();
+                    _debounce = Timer(const Duration(milliseconds: 400), _load);
+                  },
+                  decoration: InputDecoration(
+                    hintText: 'Buscar productos',
+                    prefixIcon: const Icon(Icons.search_rounded),
+                    isDense: true,
+                    filled: true,
+                    fillColor: line,
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                    enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                  ),
+                ),
+                errorLine(context),
+                if (_lives.isNotEmpty && _q.text.trim().isEmpty) ...[
+                  const SizedBox(height: 12),
+                  Text('En vivo ahora', style: display(18)),
+                  const SizedBox(height: 8),
+                  for (final l in _lives) LiveCard(live: l),
+                ],
+                const SizedBox(height: 12),
+                Text(_q.text.trim().isEmpty ? 'Descubre' : 'Resultados', style: display(18)),
+                if (!loading && _products.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 32),
+                    child: Text('No encontramos productos. Prueba con otra palabra.', textAlign: TextAlign.center, style: TextStyle(color: muted)),
+                  ),
+              ]),
+            ),
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+              sliver: SliverGrid.count(
+                crossAxisCount: 2,
+                childAspectRatio: 0.58,
+                crossAxisSpacing: 12,
+                mainAxisSpacing: 12,
+                children: [for (final p in _products) ProductTile(product: p, showStore: true)],
               ),
             ),
-          for (final l in _lives) LiveCard(live: l),
-        ]),
+          ]),
+        ),
       );
 }
+
+/// Estrellas con promedio y cantidad ("4.8 (12)").
+class Stars extends StatelessWidget {
+  const Stars({super.key, required this.rating, this.size = 14});
+  final Json? rating;
+  final double size;
+  @override
+  Widget build(BuildContext context) {
+    final count = (rating?['count'] as int?) ?? 0;
+    if (count == 0) return const SizedBox.shrink();
+    final avg = (rating!['average'] as num).toDouble();
+    return Semantics(
+      label: '${avg.toStringAsFixed(1)} de 5 estrellas, $count reseñas',
+      excludeSemantics: true,
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Icon(Icons.star_rounded, size: size + 2, color: const Color(0xFFF5A524)),
+        const SizedBox(width: 2),
+        Text('${avg.toStringAsFixed(1)} ($count)', style: TextStyle(fontSize: size - 1, color: muted, fontWeight: FontWeight.w600)),
+      ]),
+    );
+  }
+}
+
+/// Tarjeta de producto del catálogo o de una tienda.
+class ProductTile extends StatelessWidget {
+  const ProductTile({super.key, required this.product, this.showStore = false});
+  final Json product;
+  final bool showStore;
+  @override
+  Widget build(BuildContext context) {
+    final p = product, store = p['store'] as Json?;
+    final soldOut = (p['stock'] as int? ?? 0) == 0;
+    return InkWell(
+      borderRadius: card,
+      onTap: () => showHoldSheet(context, p),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Expanded(
+          child: Stack(fit: StackFit.expand, children: [
+            productImage(p, w: double.infinity, radius: 16),
+            if (soldOut)
+              Positioned(
+                left: 8,
+                top: 8,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(color: Colors.black87, borderRadius: BorderRadius.circular(8)),
+                  child: const Text('Agotado', style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w700)),
+                ),
+              ),
+          ]),
+        ),
+        const SizedBox(height: 6),
+        Text('${p['title']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
+        Row(children: [Text(soles(p['price']), style: display(15)), const Spacer(), Stars(rating: p['rating'] as Json?, size: 12)]),
+        if (showStore && store != null) Text('${store['name']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: muted, fontSize: 12)),
+      ]),
+    );
+  }
+}
+
 
 // ======================= Separados =======================
 
@@ -176,18 +312,23 @@ class _HoldsScreenState extends State<HoldsScreen> with Busy {
 
   Future<void> _pay(Json g, String method) async {
     final store = g['store'] as Json;
+    Json? delivery;
+    if (offersDelivery(store)) {
+      delivery = await Navigator.of(context).push<Json>(MaterialPageRoute(builder: (_) => DeliveryScreen(store: store, subtotal: g['total'])));
+      if (delivery == null || !mounted) return;
+    }
     final order = await Navigator.of(context).push<Json>(MaterialPageRoute(
-        builder: (_) => PaymentScreen(storeId: store['id'] as String, method: method, preview: g)));
+        builder: (_) => PaymentScreen(storeId: store['id'] as String, method: method, preview: g, delivery: delivery)));
     if (order != null) await _load();
   }
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Separados')),
+        appBar: AppBar(title: const Text('Carrito')),
         body: RefreshIndicator(
           onRefresh: _load,
           child: ListView(padding: const EdgeInsets.fromLTRB(16, 0, 16, 24), children: [
-            Text('Se guardan 30 minutos. Pagas a cada tienda directo por Yape o Plin.', style: const TextStyle(color: muted)),
+            const Text('Lo que agregas se reserva 30 minutos. Pagas a cada tienda directo por Yape o Plin.', style: TextStyle(color: muted)),
             errorLine(context),
             if (loading && _groups.isEmpty) const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator())),
             if (!loading && _groups.isEmpty)
@@ -196,9 +337,9 @@ class _HoldsScreenState extends State<HoldsScreen> with Busy {
                 child: Column(children: [
                   Icon(Icons.shopping_bag_outlined, size: 48, color: muted),
                   SizedBox(height: 12),
-                  Text('No tienes nada separado', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.w700)),
+                  Text('Tu carrito está vacío', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.w700)),
                   SizedBox(height: 4),
-                  Text('En un LIVE de venta toca "Separar" y lo verás aquí.', textAlign: TextAlign.center, style: TextStyle(color: muted)),
+                  Text('Agrega productos desde Compras, una tienda o un LIVE de venta.', textAlign: TextAlign.center, style: TextStyle(color: muted)),
                 ]),
               ),
             for (final g in _groups) _group(g),
@@ -236,7 +377,7 @@ class _HoldsScreenState extends State<HoldsScreen> with Busy {
             OutlinedButton.icon(
               icon: const Icon(Icons.chat, color: whatsapp),
               label: const Text('Coordinar el pago por WhatsApp'),
-              onPressed: () => openWhatsApp(context, store['whatsappNumber'] as String?, 'Hola, separé productos en LIVEZA y quiero pagar.'),
+              onPressed: () => openWhatsApp(context, store['whatsappNumber'] as String?, 'Hola, tengo productos de tu tienda en mi carrito de LIVEZA y quiero pagar.'),
             ),
         ]),
       ),
@@ -291,9 +432,9 @@ Widget _row(String label, String value, {bool big = false, Color color = ink}) =
 /// Crea el pedido (una vez, con clave de idempotencia) y guía el pago fuera de LIVEZA:
 /// copiar el número de la tienda, pagar en Yape/Plin y subir la captura.
 class PaymentScreen extends StatefulWidget {
-  const PaymentScreen({super.key, this.storeId, this.method, this.preview, this.orderId});
+  const PaymentScreen({super.key, this.storeId, this.method, this.preview, this.orderId, this.delivery});
   final String? storeId, method, orderId;
-  final Json? preview;
+  final Json? preview, delivery;
   @override
   State<PaymentScreen> createState() => _PaymentScreenState();
 }
@@ -310,7 +451,7 @@ class _PaymentScreenState extends State<PaymentScreen> with Busy {
     run(() async {
       _order = widget.orderId != null
           ? await api.request('GET', '/orders/${widget.orderId}') as Json
-          : await api.request('POST', '/orders', body: {'storeId': widget.storeId, 'method': widget.method, 'idempotencyKey': _key}) as Json;
+          : await api.request('POST', '/orders', body: {'storeId': widget.storeId, 'method': widget.method, 'idempotencyKey': _key, 'delivery': ?widget.delivery}) as Json;
       refreshHolds();
     });
   }
@@ -332,7 +473,7 @@ class _PaymentScreenState extends State<PaymentScreen> with Busy {
         if (!didPop) Navigator.pop(context, _order);
       },
       child: Scaffold(
-        appBar: AppBar(title: const Text('Pagar')),
+        appBar: AppBar(title: Text(o == null || o['status'] == 'PENDING_PAYMENT' ? 'Pagar' : 'Pedido')),
         body: o == null
             ? Center(
                 child: loading
@@ -405,38 +546,66 @@ class _PaymentScreenState extends State<PaymentScreen> with Busy {
   }
 }
 
-/// Estado del pedido y coordinación con la tienda.
-class OrderDetail extends StatelessWidget {
+/// Estado del pedido, entrega, coordinación con la tienda y reseñas.
+class OrderDetail extends StatefulWidget {
   const OrderDetail({super.key, required this.order});
   final Json order;
   @override
+  State<OrderDetail> createState() => _OrderDetailState();
+}
+
+class _OrderDetailState extends State<OrderDetail> {
+  final _reviewed = <String>{};
+
+  @override
   Widget build(BuildContext context) {
-    final o = order, store = o['store'] as Json, status = o['status'] as String;
+    final o = widget.order, store = o['store'] as Json, status = o['status'] as String;
+    final pickup = o['deliveryMethod'] == 'PICKUP';
     final (title, body) = switch (status) {
       'PAYMENT_UNDER_REVIEW' => ('Comprobante enviado', 'La tienda revisará tu pago y te avisaremos cuando lo confirme.'),
-      'PAID' => ('¡Pago confirmado!', 'Coordina la entrega con la tienda por WhatsApp.'),
-      'FULFILLED' => ('Pedido entregado', 'Gracias por comprar en LIVEZA.'),
+      'PAID' => ('¡Pago confirmado!', o['deliveryMethod'] == null ? 'Coordina la entrega con la tienda por WhatsApp.' : 'La tienda preparará tu pedido.'),
+      'PROCESSING' => ('Preparando tu pedido', 'Te avisaremos cuando ${pickup ? 'esté listo para recoger' : 'salga'}.'),
+      'SHIPPED' => (pickup ? 'Listo para recoger' : 'Tu pedido va en camino', pickup ? 'Acércate a recogerlo.' : 'Pronto llegará a tu dirección.'),
+      'FULFILLED' => ('Pedido entregado', 'Gracias por comprar en LIVEZA. Califica lo que compraste.'),
       'CANCELLED' => ('Pedido cancelado', 'Los productos volvieron a la tienda.'),
       _ => ('Falta pagar', 'Sube el comprobante para que la tienda confirme tu pedido.'),
     };
+    final fee = num.tryParse('${o['shippingFee'] ?? 0}') ?? 0;
     return ListView(padding: const EdgeInsets.all(20), children: [
       Icon(status == 'CANCELLED' ? Icons.cancel_outlined : Icons.check_circle, size: 56, color: status == 'CANCELLED' ? muted : green),
       const SizedBox(height: 12),
       Text(title, textAlign: TextAlign.center, style: display(24)),
       const SizedBox(height: 6),
       Text(body, textAlign: TextAlign.center, style: const TextStyle(color: muted)),
-      const SizedBox(height: 20),
+      orderSteps(o),
       Card(
         child: Padding(
           padding: const EdgeInsets.all(16),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Row(children: [Text('${store['name']}', style: display(17)), const Spacer(), OrderChip(status: status)]),
+            Row(children: [Expanded(child: Text('${store['name']}', style: display(17))), OrderChip(status: status)]),
             const SizedBox(height: 8),
-            for (final i in (o['items'] as List).cast<Json>())
+            for (final i in (o['items'] as List).cast<Json>()) ...[
               _row('${i['titleSnapshot']}${i['option'] != null ? ' · ${i['option']}' : ''}', soles(i['lineTotal'])),
+              if (status == 'FULFILLED')
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: i['review'] != null || _reviewed.contains(i['id'])
+                      ? Text(i['review'] == null ? 'Calificado' : 'Calificaste con ${(i['review'] as Json)['rating']} ★', style: const TextStyle(color: muted, fontSize: 12))
+                      : TextButton.icon(
+                          style: TextButton.styleFrom(padding: EdgeInsets.zero, visualDensity: VisualDensity.compact),
+                          icon: const Icon(Icons.star_border_rounded, size: 18),
+                          label: const Text('Calificar'),
+                          onPressed: () async {
+                            if (await showReviewDialog(context, i)) setState(() => _reviewed.add(i['id'] as String));
+                          },
+                        ),
+                ),
+            ],
             if (o['discount'] != '0') _row('Cupón', '− ${soles(o['discount'])}', color: green),
+            if (fee > 0) _row(deliveryLabels[o['deliveryMethod']] ?? 'Envío', soles(o['shippingFee'])),
             const Divider(height: 20),
             _row('Total', soles(o['total']), big: true),
+            deliveryInfo(o),
           ]),
         ),
       ),
@@ -517,7 +686,8 @@ class _HoldSheetState extends State<_HoldSheet> with Busy {
         final body = {'productId': widget.product['id'], if (_option != null) 'option': _option};
         await api.request('POST', widget.liveId == null ? '/holds' : '/lives/${widget.liveId}/hold', body: body);
         refreshHolds();
-        messenger.showSnackBar(const SnackBar(content: Text('Separado por 30 min. Lo pagas al final en Separados')));
+        messenger.showSnackBar(SnackBar(
+            content: Text(widget.liveId == null ? 'Agregado al carrito. Lo reservamos 30 min' : 'Separado por 30 min. Lo pagas al final en tu carrito')));
         nav.pop(true);
       });
 
@@ -535,6 +705,8 @@ class _HoldSheetState extends State<_HoldSheet> with Busy {
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text('${p['title']}', style: display(18)),
+                if ((p['description'] as String?)?.isNotEmpty ?? false)
+                  Text('${p['description']}', maxLines: 3, overflow: TextOverflow.ellipsis, style: const TextStyle(color: muted, fontSize: 13)),
                 const SizedBox(height: 4),
                 Row(children: [
                   Text(soles(offer?['offerPrice'] ?? p['price']), style: display(20)),
@@ -544,6 +716,7 @@ class _HoldSheetState extends State<_HoldSheet> with Busy {
                   ],
                 ]),
                 Text(stock > 0 ? 'Quedan $stock' : 'Agotado', style: TextStyle(color: stock > 0 ? muted : danger, fontSize: 13)),
+                Stars(rating: p['rating'] as Json?),
               ]),
             ),
           ]),
@@ -560,10 +733,21 @@ class _HoldSheetState extends State<_HoldSheet> with Busy {
           FilledButton(
             style: FilledButton.styleFrom(backgroundColor: coral, foregroundColor: ink),
             onPressed: loading || stock == 0 || (options.isNotEmpty && _option == null) ? null : _hold,
-            child: loading ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2)) : const Text('Separar 30 min'),
+            child: loading
+                ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                : Text(widget.liveId == null ? 'Agregar al carrito' : 'Separar 30 min'),
           ),
           const SizedBox(height: 6),
-          const Text('Nadie ve qué separaste. Pagas todo junto al final.', textAlign: TextAlign.center, style: TextStyle(color: muted, fontSize: 12)),
+          Text(widget.liveId == null ? 'Se reserva 30 minutos. Pagas a la tienda por Yape o Plin.' : 'Nadie ve qué separaste. Pagas todo junto al final.',
+              textAlign: TextAlign.center, style: const TextStyle(color: muted, fontSize: 12)),
+          if (widget.liveId == null && p['store'] is Map)
+            TextButton(
+              onPressed: () {
+                Navigator.pop(context);
+                Navigator.of(context).push(MaterialPageRoute(builder: (_) => StoreScreen(slug: '${(p['store'] as Map)['slug']}')));
+              },
+              child: Text('Ver tienda: ${(p['store'] as Map)['name']}'),
+            ),
         ]),
       ),
     );
@@ -593,6 +777,18 @@ class _StoreScreenState extends State<StoreScreen> with Busy {
     final s = _s, products = ((s?['products'] as List?) ?? const []).cast<Json>();
     return Scaffold(
       appBar: AppBar(title: Text(s == null ? 'Tienda' : '${s['name']}')),
+      floatingActionButton: ValueListenableBuilder(
+        valueListenable: holdsCount,
+        builder: (_, n, _) => n == 0
+            ? const SizedBox.shrink()
+            : FloatingActionButton.extended(
+                backgroundColor: ink,
+                foregroundColor: Colors.white,
+                icon: const Icon(Icons.shopping_bag_outlined),
+                label: Text('Carrito ($n)'),
+                onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const HoldsScreen())),
+              ),
+      ),
       body: s == null
           ? Center(child: loading ? const CircularProgressIndicator() : errorLine(context))
           : CustomScrollView(slivers: [
@@ -608,27 +804,33 @@ class _StoreScreenState extends State<StoreScreen> with Busy {
                   ]),
                 ),
               ),
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                  child: Wrap(spacing: 8, runSpacing: 8, children: [
+                    if (((s['rating'] as Json?)?['count'] as int? ?? 0) > 0)
+                      ActionChip(
+                        avatar: const Icon(Icons.star_rounded, color: Color(0xFFF5A524), size: 18),
+                        label: Text('${((s['rating'] as Json)['average'] as num).toStringAsFixed(1)} · ${(s['rating'] as Json)['count']} reseña${(s['rating'] as Json)['count'] == 1 ? '' : 's'}'),
+                        onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => StoreReviewsScreen(store: s))),
+                      )
+                    else
+                      const Chip(label: Text('Tienda nueva · sin reseñas')),
+                    if (s['deliveryFee'] != null)
+                      Chip(avatar: const Icon(Icons.delivery_dining_outlined, size: 18), label: Text('Delivery ${num.parse('${s['deliveryFee']}') == 0 ? 'gratis' : soles(s['deliveryFee'])}')),
+                    if (s['shippingFee'] != null) const Chip(avatar: Icon(Icons.local_shipping_outlined, size: 18), label: Text('Envío a provincia')),
+                  ]),
+                ),
+              ),
               if (products.isEmpty) const SliverToBoxAdapter(child: Padding(padding: EdgeInsets.all(32), child: Text('Sin productos por ahora', textAlign: TextAlign.center, style: TextStyle(color: muted)))),
               SliverPadding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 sliver: SliverGrid.count(
                   crossAxisCount: 2,
-                  childAspectRatio: 0.62,
+                  childAspectRatio: 0.6,
                   crossAxisSpacing: 12,
                   mainAxisSpacing: 12,
-                  children: [
-                    for (final p in products)
-                      InkWell(
-                        borderRadius: card,
-                        onTap: () => showHoldSheet(context, p),
-                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                          Expanded(child: productImage(p, w: double.infinity, radius: 20)),
-                          const SizedBox(height: 8),
-                          Text('${p['title']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
-                          Text(soles(p['price']), style: display(16)),
-                        ]),
-                      ),
-                  ],
+                  children: [for (final p in products) ProductTile(product: p)],
                 ),
               ),
             ]),
@@ -704,8 +906,8 @@ class _SellerScreenState extends State<SellerScreen> with Busy {
                   Text('Vende en vivo', style: display(28)),
                   const SizedBox(height: 8),
                   const Text(
-                    'Abre tu tienda, sube tus productos con tallas y precio, y véndelos en un LIVE. '
-                    'Tus clientes separan por 30 minutos y te pagan directo a tu Yape o Plin.',
+                    'Abre tu tienda y sube tus productos con tallas y precio. Te compran cuando quieran desde tu tienda '
+                    'o en tus LIVE, eligen cómo recibirlo y te pagan directo a tu Yape o Plin.',
                     style: TextStyle(color: muted, height: 1.4),
                   ),
                   const SizedBox(height: 24),
@@ -727,6 +929,20 @@ class _SellerScreenState extends State<SellerScreen> with Busy {
                           style: const TextStyle(fontSize: 13),
                         ),
                       ),
+                    if (!offersDelivery(s))
+                      Container(
+                        margin: const EdgeInsets.only(bottom: 12),
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(color: line, borderRadius: BorderRadius.circular(14)),
+                        child: const Text('Configura tus entregas (recojo, delivery o envío) en ✏️ Editar tienda para que tus clientes elijan al pagar.',
+                            style: TextStyle(fontSize: 13)),
+                      ),
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.storefront_outlined),
+                      label: const Text('Ver mi tienda como cliente'),
+                      onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => StoreScreen(slug: s['slug'] as String))),
+                    ),
+                    const SizedBox(height: 8),
                     OutlinedButton.icon(
                       icon: const Icon(Icons.sensors),
                       label: const Text('Vender en vivo'),
@@ -781,6 +997,12 @@ class _StoreFormState extends State<StoreForm> with Busy {
   late final _yape = TextEditingController(text: '${widget.store?['yapeNumber'] ?? ''}');
   late final _plin = TextEditingController(text: '${widget.store?['plinNumber'] ?? ''}');
   late final _wa = TextEditingController(text: '${widget.store?['whatsappNumber'] ?? ''}');
+  late final _pickup = TextEditingController(text: '${widget.store?['pickupAddress'] ?? ''}');
+  late final _deliveryFee = TextEditingController(text: '${widget.store?['deliveryFee'] ?? ''}');
+  late final _deliveryArea = TextEditingController(text: '${widget.store?['deliveryArea'] ?? ''}');
+  late final _shippingFee = TextEditingController(text: '${widget.store?['shippingFee'] ?? ''}');
+  late bool _offersPickup = widget.store?['pickupAddress'] != null, _offersDelivery = widget.store?['deliveryFee'] != null;
+  late bool _offersShipping = widget.store?['shippingFee'] != null;
 
   Future<void> _save() => run(() async {
         final nav = Navigator.of(context);
@@ -791,6 +1013,10 @@ class _StoreFormState extends State<StoreForm> with Busy {
           if (v(_yape) != null) 'yapeNumber': v(_yape),
           if (v(_plin) != null) 'plinNumber': v(_plin),
           if (v(_wa) != null) 'whatsappNumber': v(_wa),
+          'pickupAddress': _offersPickup ? v(_pickup) : null,
+          'deliveryFee': _offersDelivery ? (v(_deliveryFee)?.replaceAll(',', '.') ?? '0') : null,
+          'deliveryArea': _offersDelivery ? v(_deliveryArea) : null,
+          'shippingFee': _offersShipping ? (v(_shippingFee)?.replaceAll(',', '.') ?? '0') : null,
         });
         nav.pop(true);
       });
@@ -811,6 +1037,22 @@ class _StoreFormState extends State<StoreForm> with Busy {
           TextField(controller: _plin, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Celular de Plin (opcional)')),
           const SizedBox(height: 12),
           TextField(controller: _wa, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'WhatsApp para coordinar entregas')),
+          const SizedBox(height: 20),
+          const Text('Entregas', style: TextStyle(fontWeight: FontWeight.w700)),
+          const Text('Lo que actives podrá elegirlo tu cliente al pagar. El costo se suma al pedido.', style: TextStyle(color: muted, fontSize: 13)),
+          SwitchListTile(contentPadding: EdgeInsets.zero, value: _offersPickup, onChanged: (v) => setState(() => _offersPickup = v), title: const Text('Recojo en tienda')),
+          if (_offersPickup)
+            TextField(controller: _pickup, maxLength: 200, decoration: const InputDecoration(labelText: 'Dirección de recojo', helperText: 'Solo la ve quien te compra')),
+          SwitchListTile(contentPadding: EdgeInsets.zero, value: _offersDelivery, onChanged: (v) => setState(() => _offersDelivery = v), title: const Text('Delivery')),
+          if (_offersDelivery)
+            Row(children: [
+              Expanded(child: TextField(controller: _deliveryFee, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Costo (S/)', hintText: '0 = gratis'))),
+              const SizedBox(width: 12),
+              Expanded(flex: 2, child: TextField(controller: _deliveryArea, maxLength: 120, decoration: const InputDecoration(labelText: 'Zona', hintText: 'Lima Metropolitana'))),
+            ]),
+          SwitchListTile(contentPadding: EdgeInsets.zero, value: _offersShipping, onChanged: (v) => setState(() => _offersShipping = v), title: const Text('Envío a provincia (agencia)')),
+          if (_offersShipping)
+            TextField(controller: _shippingFee, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Costo del envío (S/)', hintText: '0 = gratis')),
           errorLine(context),
           const SizedBox(height: 20),
           submit('Guardar', _save),
@@ -895,6 +1137,24 @@ class _StoreOrderScreenState extends State<StoreOrderScreen> with Busy {
 
   Future<void> _act(String path, [Map<String, dynamic>? body]) => run(() async => _o = await api.request('POST', '/orders/${_o['id']}/$path', body: body) as Json);
 
+  // Enviado: código de seguimiento opcional (agencia o motorizado).
+  Future<void> _ship() async {
+    if (_o['deliveryMethod'] == 'PICKUP') return _act('status', {'status': 'SHIPPED'});
+    final code = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Marcar como enviado'),
+        content: TextField(controller: code, maxLength: 80, decoration: const InputDecoration(labelText: 'Código de seguimiento (opcional)', hintText: 'Olva, Shalom…')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancelar')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Enviado')),
+        ],
+      ),
+    );
+    if (ok == true) await _act('status', {'status': 'SHIPPED', if (code.text.trim().isNotEmpty) 'trackingCode': code.text.trim()});
+  }
+
   @override
   Widget build(BuildContext context) {
     final o = _o, status = o['status'] as String;
@@ -907,8 +1167,11 @@ class _StoreOrderScreenState extends State<StoreOrderScreen> with Busy {
         for (final i in (o['items'] as List).cast<Json>()) _row('${i['titleSnapshot']}${i['option'] != null ? ' · ${i['option']}' : ''}', soles(i['lineTotal'])),
         if (o['discount'] != '0') _row('Cupón del LIVE', '− ${soles(o['discount'])}', color: green),
         const Divider(height: 20),
+        if ((num.tryParse('${o['shippingFee'] ?? 0}') ?? 0) > 0) _row(deliveryLabels[o['deliveryMethod']] ?? 'Envío', soles(o['shippingFee'])),
         _row('Debe pagarte', soles(o['total']), big: true),
         _row('Medio', o['paymentMethod'] == 'YAPE' ? 'Yape' : 'Plin'),
+        deliveryInfo(o),
+        orderSteps(o),
         if (attempt?['evidenceUrl'] != null) ...[
           const SizedBox(height: 16),
           const Text('Comprobante', style: TextStyle(fontWeight: FontWeight.w700)),
@@ -925,9 +1188,275 @@ class _StoreOrderScreenState extends State<StoreOrderScreen> with Busy {
           const SizedBox(height: 8),
           OutlinedButton(onPressed: loading ? null : () => _act('review', {'approve': false, 'reason': 'No encontré el pago'}), child: const Text('No recibí el pago')),
         ],
-        if (status == 'PAID') submit('Marcar como entregado', () => _act('fulfill')),
+        if (status == 'PAID') submit('Empezar a preparar', () => _act('status', {'status': 'PROCESSING'})),
+        if (status == 'PROCESSING') submit(o['deliveryMethod'] == 'PICKUP' ? 'Listo para recoger' : 'Marcar como enviado', _ship),
+        if (status == 'SHIPPED') submit('Marcar como entregado', () => _act('status', {'status': 'FULFILLED'})),
+        if (status == 'PAID' || status == 'PROCESSING') ...[
+          const SizedBox(height: 8),
+          OutlinedButton(onPressed: loading ? null : () => _act('status', {'status': 'FULFILLED'}), child: const Text('Ya lo entregué')),
+        ],
         if (status == 'PENDING_PAYMENT') OutlinedButton(onPressed: loading ? null : () => _act('cancel'), child: const Text('Cancelar pedido')),
       ]),
     );
   }
+}
+
+// ======================= Entrega =======================
+
+/// Última dirección usada (para no escribirla otra vez).
+Json? _lastAddress;
+
+bool offersDelivery(Json store) => store['pickupAddress'] != null || store['deliveryFee'] != null || store['shippingFee'] != null;
+
+const deliveryLabels = {'PICKUP': 'Recojo en tienda', 'DELIVERY': 'Delivery', 'SHIPPING': 'Envío a provincia'};
+
+/// Elegir cómo recibir el pedido. Devuelve {method, address?} y el costo, o null si se cancela.
+class DeliveryScreen extends StatefulWidget {
+  const DeliveryScreen({super.key, required this.store, required this.subtotal});
+  final Json store;
+  final Object? subtotal;
+  @override
+  State<DeliveryScreen> createState() => _DeliveryScreenState();
+}
+
+class _DeliveryScreenState extends State<DeliveryScreen> {
+  late final Map<String, Object?> _fees = {
+    if (widget.store['pickupAddress'] != null) 'PICKUP': '0',
+    if (widget.store['deliveryFee'] != null) 'DELIVERY': widget.store['deliveryFee'],
+    if (widget.store['shippingFee'] != null) 'SHIPPING': widget.store['shippingFee'],
+  };
+  late String _method = _fees.keys.first;
+  final _name = TextEditingController(), _phone = TextEditingController(), _line = TextEditingController();
+  final _district = TextEditingController(), _city = TextEditingController(text: 'Lima'), _ref = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    _fill(_lastAddress);
+    if (_lastAddress == null) {
+      // La dirección del último pedido con envío.
+      api.request('GET', '/orders').then((r) {
+        final a = (r as List).cast<Json>().map((o) => o['shippingAddress']).whereType<Map>().firstOrNull;
+        if (a != null && mounted && _line.text.isEmpty) setState(() => _fill(a.cast<String, dynamic>()));
+      }).catchError((_) {});
+    }
+  }
+
+  void _fill(Json? a) {
+    if (a == null) return;
+    _name.text = '${a['name'] ?? ''}';
+    _phone.text = '${a['phone'] ?? ''}';
+    _line.text = '${a['line'] ?? ''}';
+    _district.text = '${a['district'] ?? ''}';
+    _city.text = '${a['city'] ?? 'Lima'}';
+    _ref.text = '${a['reference'] ?? ''}';
+  }
+
+  bool get _needsAddress => _method != 'PICKUP';
+  bool get _valid =>
+      !_needsAddress ||
+      (_name.text.trim().length >= 2 && RegExp(r'^\+?\d{9,15}$').hasMatch(_phone.text.trim()) && _line.text.trim().length >= 5 && _district.text.trim().length >= 2 && _city.text.trim().length >= 2);
+
+  void _done() {
+    final address = _needsAddress
+        ? {
+            'name': _name.text.trim(),
+            'phone': _phone.text.trim(),
+            'line': _line.text.trim(),
+            'district': _district.text.trim(),
+            'city': _city.text.trim(),
+            if (_ref.text.trim().isNotEmpty) 'reference': _ref.text.trim(),
+          }
+        : null;
+    if (address != null) _lastAddress = address;
+    Navigator.pop(context, {'method': _method, 'address': ?address});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.store;
+    final fee = num.parse('${_fees[_method]}');
+    Widget field(TextEditingController c, String label, {TextInputType? type}) => Padding(
+          padding: const EdgeInsets.only(top: 10),
+          child: TextField(controller: c, keyboardType: type, onChanged: (_) => setState(() {}), decoration: InputDecoration(labelText: label, isDense: true)),
+        );
+    return Scaffold(
+      appBar: AppBar(title: const Text('¿Cómo lo recibes?')),
+      body: ListView(padding: const EdgeInsets.all(16), children: [
+        RadioGroup<String>(
+          groupValue: _method,
+          onChanged: (v) => setState(() => _method = v!),
+          child: Column(children: [
+        for (final MapEntry(key: m, value: f) in _fees.entries)
+          Card(
+            margin: const EdgeInsets.only(bottom: 8),
+            child: RadioListTile<String>(
+              value: m,
+              title: Text(deliveryLabels[m]!, style: const TextStyle(fontWeight: FontWeight.w700)),
+              subtitle: Text(switch (m) {
+                'PICKUP' => 'Gratis · ${s['pickupAddress']}',
+                'DELIVERY' => '${num.parse('$f') == 0 ? 'Gratis' : soles(f)}${s['deliveryArea'] == null ? '' : ' · ${s['deliveryArea']}'}',
+                _ => '${num.parse('$f') == 0 ? 'Gratis' : soles(f)} · por agencia',
+              }),
+            ),
+          ),
+          ]),
+        ),
+        if (_needsAddress) ...[
+          const SizedBox(height: 8),
+          const Text('Dirección de entrega', style: TextStyle(fontWeight: FontWeight.w700)),
+          field(_name, 'Quién recibe'),
+          field(_phone, 'Celular', type: TextInputType.phone),
+          field(_line, 'Dirección (calle, número, dpto.)'),
+          Row(children: [
+            Expanded(child: field(_district, 'Distrito')),
+            const SizedBox(width: 10),
+            Expanded(child: field(_city, _method == 'SHIPPING' ? 'Ciudad / provincia' : 'Ciudad')),
+          ]),
+          field(_ref, 'Referencia (opcional)'),
+          const SizedBox(height: 6),
+          const Text('Solo la tienda verá tu dirección, para enviarte el pedido.', style: TextStyle(color: muted, fontSize: 12)),
+        ],
+        const Divider(height: 28),
+        _row('Productos', soles(widget.subtotal)),
+        _row(deliveryLabels[_method]!, fee == 0 ? 'Gratis' : soles(fee)),
+        const SizedBox(height: 16),
+        FilledButton(onPressed: _valid ? _done : null, child: const Text('Continuar al pago')),
+      ]),
+    );
+  }
+}
+
+/// Dirección, forma de entrega y seguimiento de un pedido.
+Widget deliveryInfo(Json o) {
+  final method = o['deliveryMethod'] as String?;
+  if (method == null) return const SizedBox.shrink();
+  final a = (o['shippingAddress'] as Map?)?.cast<String, dynamic>();
+  final store = o['store'] as Json?;
+  return Container(
+    margin: const EdgeInsets.only(top: 12),
+    padding: const EdgeInsets.all(12),
+    decoration: BoxDecoration(color: line, borderRadius: BorderRadius.circular(12)),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Row(children: [
+        Icon(switch (method) { 'PICKUP' => Icons.storefront_outlined, 'DELIVERY' => Icons.delivery_dining_outlined, _ => Icons.local_shipping_outlined }, size: 18),
+        const SizedBox(width: 6),
+        Text(deliveryLabels[method]!, style: const TextStyle(fontWeight: FontWeight.w700)),
+      ]),
+      const SizedBox(height: 4),
+      if (method == 'PICKUP' && store?['pickupAddress'] != null) Text('Recoge en: ${store!['pickupAddress']}', style: const TextStyle(fontSize: 13)),
+      if (a != null)
+        Text('${a['name']} · ${a['phone']}\n${a['line']}, ${a['district']}, ${a['city']}${a['reference'] == null ? '' : '\nRef.: ${a['reference']}'}',
+            style: const TextStyle(fontSize: 13, height: 1.35)),
+      if (o['trackingCode'] != null) Padding(padding: const EdgeInsets.only(top: 6), child: SelectableText('Seguimiento: ${o['trackingCode']}', style: const TextStyle(fontWeight: FontWeight.w600))),
+    ]),
+  );
+}
+
+/// Pasos del pedido una vez pagado.
+Widget orderSteps(Json o) {
+  final status = o['status'] as String;
+  const flow = ['PAID', 'PROCESSING', 'SHIPPED', 'FULFILLED'];
+  final at = flow.indexOf(status);
+  if (at < 0) return const SizedBox.shrink();
+  final labels = ['Pagado', 'Preparando', o['deliveryMethod'] == 'PICKUP' ? 'Listo para recoger' : 'En camino', 'Entregado'];
+  return Padding(
+    padding: const EdgeInsets.symmetric(vertical: 12),
+    child: Row(children: [
+      for (var i = 0; i < flow.length; i++) ...[
+        Expanded(
+          child: Column(children: [
+            Icon(i <= at ? Icons.check_circle_rounded : Icons.radio_button_unchecked, color: i <= at ? green : muted, size: 22),
+            const SizedBox(height: 4),
+            Text(labels[i], textAlign: TextAlign.center, style: TextStyle(fontSize: 11, color: i <= at ? ink : muted, fontWeight: i == at ? FontWeight.w700 : FontWeight.w400)),
+          ]),
+        ),
+      ],
+    ]),
+  );
+}
+
+/// Calificar un producto entregado.
+Future<bool> showReviewDialog(BuildContext context, Json item) async {
+  var rating = 0;
+  final comment = TextEditingController();
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (c) => StatefulBuilder(
+      builder: (c, set) => AlertDialog(
+        title: Text('${item['titleSnapshot']}', maxLines: 2, overflow: TextOverflow.ellipsis),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            for (var i = 1; i <= 5; i++)
+              IconButton(
+                tooltip: '$i estrella${i == 1 ? '' : 's'}',
+                icon: Icon(i <= rating ? Icons.star_rounded : Icons.star_border_rounded, size: 34, color: const Color(0xFFF5A524)),
+                onPressed: () => set(() => rating = i),
+              ),
+          ]),
+          TextField(controller: comment, maxLength: 500, maxLines: 3, decoration: const InputDecoration(labelText: '¿Qué te pareció? (opcional)')),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancelar')),
+          FilledButton(onPressed: rating == 0 ? null : () => Navigator.pop(c, true), child: const Text('Publicar')),
+        ],
+      ),
+    ),
+  );
+  if (ok != true || !context.mounted) return false;
+  try {
+    await api.request('POST', '/reviews', body: {'orderItemId': item['id'], 'rating': rating, if (comment.text.trim().isNotEmpty) 'comment': comment.text.trim()});
+    if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('¡Gracias por tu reseña!')));
+    return true;
+  } catch (e) {
+    if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorText(e))));
+    return false;
+  }
+}
+
+/// Reseñas de una tienda.
+class StoreReviewsScreen extends StatefulWidget {
+  const StoreReviewsScreen({super.key, required this.store});
+  final Json store;
+  @override
+  State<StoreReviewsScreen> createState() => _StoreReviewsScreenState();
+}
+
+class _StoreReviewsScreenState extends State<StoreReviewsScreen> with Busy {
+  List<Json> _items = [];
+
+  @override
+  void initState() {
+    super.initState();
+    run(() async => _items = ((await api.request('GET', '/stores/${widget.store['slug']}/reviews')) as List).cast<Json>());
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('Reseñas')),
+        body: ListView(padding: const EdgeInsets.all(16), children: [
+          Row(children: [Text('${widget.store['name']}', style: display(20)), const Spacer(), Stars(rating: widget.store['rating'] as Json?, size: 16)]),
+          errorLine(context),
+          if (!loading && _items.isEmpty) const Padding(padding: EdgeInsets.all(32), child: Text('Todavía no hay reseñas', textAlign: TextAlign.center, style: TextStyle(color: muted))),
+          for (final r in _items)
+            Padding(
+              padding: const EdgeInsets.only(top: 16),
+              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Avatar(user: r['buyer'] as Json, size: 36),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Row(children: [
+                      Text('@${(r['buyer'] as Json)['username']}', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                      const Spacer(),
+                      for (var i = 1; i <= 5; i++) Icon(i <= (r['rating'] as int) ? Icons.star_rounded : Icons.star_border_rounded, size: 14, color: const Color(0xFFF5A524)),
+                    ]),
+                    Text('${(r['product'] as Json)['title']}', style: const TextStyle(color: muted, fontSize: 12)),
+                    if (r['comment'] != null) Padding(padding: const EdgeInsets.only(top: 4), child: Text('${r['comment']}')),
+                  ]),
+                ),
+              ]),
+            ),
+        ]),
+      );
 }
