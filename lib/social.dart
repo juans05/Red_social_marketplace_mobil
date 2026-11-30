@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:video_player/video_player.dart';
 import 'api.dart';
+import 'chat.dart';
 import 'communities.dart';
 import 'live.dart';
 import 'main.dart' show Busy;
@@ -24,12 +25,13 @@ class Shell extends StatefulWidget {
 }
 
 class _ShellState extends State<Shell> {
-  int _tab = 0; // 0 Inicio, 1 Explorar, 2 Comunidades, 3 Perfil. "Crear" (al centro de la barra) abre una hoja, no es pestaña.
+  int _tab = 0; // 0 Inicio, 1 Explorar, 2 Chat, 3 Comunidades, 4 Perfil
 
   @override
   void initState() {
     super.initState();
     refreshHolds();
+    refreshChatUnread();
   }
 
   @override
@@ -42,6 +44,7 @@ class _ShellState extends State<Shell> {
             body: IndexedStack(index: _tab, children: [
               HomeScreen(visible: _tab == 0),
               const ExploreScreen(),
+              ChatsScreen(active: _tab == 2),
               const CommunitiesScreen(),
               MyProfileScreen(user: widget.user),
             ]),
@@ -55,25 +58,24 @@ class _ShellState extends State<Shell> {
               child: NavigationBar(
                 labelBehavior: NavigationDestinationLabelBehavior.alwaysHide,
                 height: 58,
-                selectedIndex: _tab < 2 ? _tab : _tab + 1,
-                onDestinationSelected: (i) {
-                  if (i == 2) {
-                    showCreateSheet(context);
-                    return;
-                  }
-                  setState(() => _tab = i < 2 ? i : i - 1);
-                },
+                selectedIndex: _tab,
+                onDestinationSelected: (i) => setState(() => _tab = i),
                 destinations: [
                   const NavigationDestination(icon: Icon(Icons.home_outlined, size: 28), selectedIcon: Icon(Icons.home_rounded, size: 28), label: 'Inicio'),
                   const NavigationDestination(icon: Icon(Icons.search_rounded, size: 28), selectedIcon: Icon(Icons.manage_search_rounded, size: 30), label: 'Explorar'),
                   NavigationDestination(
-                    icon: Container(
-                      width: 46,
-                      height: 32,
-                      decoration: BoxDecoration(color: coral, borderRadius: BorderRadius.circular(10)),
-                      child: const Icon(Icons.add_rounded, color: ink, size: 26),
+                    icon: ValueListenableBuilder(
+                      valueListenable: chatUnread,
+                      builder: (_, n, _) => Badge(
+                        isLabelVisible: n > 0,
+                        label: Text('$n'),
+                        backgroundColor: coral,
+                        textColor: ink,
+                        child: const Icon(Icons.chat_bubble_outline_rounded, size: 27),
+                      ),
                     ),
-                    label: 'Crear',
+                    selectedIcon: const Icon(Icons.chat_bubble_rounded, size: 27),
+                    label: 'Chat',
                   ),
                   const NavigationDestination(icon: Icon(Icons.groups_outlined, size: 28), selectedIcon: Icon(Icons.groups_rounded, size: 28), label: 'Comunidades'),
                   NavigationDestination(
@@ -166,6 +168,11 @@ class _HomeScreenState extends State<HomeScreen> {
                     ]),
                   ),
                 ),
+              ),
+              IconButton(
+                tooltip: 'Crear',
+                icon: Icon(Icons.add_box_outlined, color: fg, size: 27, shadows: shorts ? shadow : null),
+                onPressed: () => showCreateSheet(context),
               ),
               ValueListenableBuilder(
                 valueListenable: holdsCount,
@@ -925,11 +932,25 @@ class _ProfileScreenState extends State<ProfileScreen> with Busy {
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
                     child: p['isFollowing'] == true
-                        ? OutlinedButton.icon(
-                            onPressed: loading ? null : _follow,
-                            icon: Icon(p['isFriend'] == true ? Icons.people_alt_rounded : Icons.check_rounded, size: 20),
-                            label: Text(p['isFriend'] == true ? 'Amigos' : 'Siguiendo'),
-                          )
+                        ? Row(children: [
+                            Expanded(
+                              child: OutlinedButton.icon(
+                                onPressed: loading ? null : _follow,
+                                icon: Icon(p['isFriend'] == true ? Icons.people_alt_rounded : Icons.check_rounded, size: 20),
+                                label: Text(p['isFriend'] == true ? 'Amigos' : 'Siguiendo'),
+                              ),
+                            ),
+                            if (p['isFriend'] == true) ...[
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: FilledButton.icon(
+                                  onPressed: () => openChat(context, p['id'] as String),
+                                  icon: const Icon(Icons.chat_bubble_outline_rounded, size: 20),
+                                  label: const Text('Mensaje'),
+                                ),
+                              ),
+                            ],
+                          ])
                         : submit(p['followsMe'] == true ? 'Seguir también' : 'Seguir', _follow),
                   ),
                 if (_videos.isEmpty) const Padding(padding: EdgeInsets.all(32), child: Text('Sin shorts publicados', textAlign: TextAlign.center)),
