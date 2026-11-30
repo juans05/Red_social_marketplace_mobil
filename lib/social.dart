@@ -905,7 +905,7 @@ class _ProfileScreenState extends State<ProfileScreen> with Busy {
   Widget build(BuildContext context) {
     final p = _p;
     return Scaffold(
-      appBar: AppBar(title: Text('@${widget.username}'), actions: [
+      appBar: AppBar(title: Text('@${widget.username}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)), actions: [
         if (p != null && api.user.value != null)
           PopupMenuButton<String?>(
             tooltip: 'Más opciones',
@@ -942,6 +942,7 @@ class _ProfileScreenState extends State<ProfileScreen> with Busy {
                         ? Row(children: [
                             Expanded(
                               child: OutlinedButton.icon(
+                                style: _compactButton,
                                 onPressed: loading ? null : _follow,
                                 icon: Icon(p['isFriend'] == true ? Icons.people_alt_rounded : Icons.check_rounded, size: 20),
                                 label: Text(p['isFriend'] == true ? 'Amigos' : 'Siguiendo'),
@@ -951,6 +952,7 @@ class _ProfileScreenState extends State<ProfileScreen> with Busy {
                               const SizedBox(width: 8),
                               Expanded(
                                 child: FilledButton.icon(
+                                  style: _compactButton,
                                   onPressed: () => openChat(context, p['id'] as String),
                                   icon: const Icon(Icons.chat_bubble_outline_rounded, size: 20),
                                   label: const Text('Mensaje'),
@@ -981,10 +983,13 @@ class ProfileHeader extends StatelessWidget {
           child: Semantics(
             label: '${n ?? 0} $label',
             excludeSemantics: true,
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('${n ?? 0}', style: display(20)),
-              Text(label, style: const TextStyle(fontSize: 13, color: muted)),
-            ]),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Column(children: [
+                Text(compact((n as num?) ?? 0), style: display(16)),
+                Text(label, style: const TextStyle(fontSize: 12, color: muted)),
+              ]),
+            ),
           ),
         );
     return Padding(
@@ -1003,7 +1008,7 @@ class ProfileHeader extends StatelessWidget {
                   child: Container(
                     padding: const EdgeInsets.all(2),
                     decoration: const BoxDecoration(shape: BoxShape.circle, color: cream),
-                    child: Avatar(user: p, size: 80),
+                    child: Avatar(user: p, size: 68),
                   ),
                 ),
                 if (onAvatarTap != null)
@@ -1019,16 +1024,19 @@ class ProfileHeader extends StatelessWidget {
               ]),
             ),
           ),
-          const SizedBox(width: 20),
+          const SizedBox(width: 14),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('${p['displayName'] ?? p['username']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: display(18)),
+              Padding(
+                padding: const EdgeInsets.only(left: 6),
+                child: Text('${p['displayName'] ?? p['username']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: display(16)),
+              ),
               const SizedBox(height: 8),
               Row(children: [stat(p['videos'], 'shorts'), stat(p['followers'], 'seguidores'), stat(p['following'], 'seguidos')]),
             ]),
           ),
         ]),
-        if ((p['bio'] as String?)?.isNotEmpty ?? false) Padding(padding: const EdgeInsets.only(top: 12), child: Text(p['bio'] as String, style: const TextStyle(fontSize: 15, height: 1.35))),
+        if ((p['bio'] as String?)?.isNotEmpty ?? false) Padding(padding: const EdgeInsets.only(top: 12), child: Text(p['bio'] as String, style: const TextStyle(fontSize: 14, height: 1.35))),
       ]),
     );
   }
@@ -1402,6 +1410,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 }
 
+final _compactButton = ButtonStyle(
+  minimumSize: const WidgetStatePropertyAll(Size(0, 40)),
+  padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 12)),
+  textStyle: const WidgetStatePropertyAll(TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+  iconSize: const WidgetStatePropertyAll(18),
+);
+
 class _Tag extends StatelessWidget {
   const _Tag({required this.icon, required this.label, this.color = ink});
   final IconData icon;
@@ -1412,9 +1427,9 @@ class _Tag extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
         decoration: BoxDecoration(color: color == ink ? line : greenBg, borderRadius: BorderRadius.circular(999)),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
-          Icon(icon, size: 16, color: color),
-          const SizedBox(width: 5),
-          Text(label, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: color)),
+          Icon(icon, size: 14, color: color),
+          const SizedBox(width: 4),
+          Text(label, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: color)),
         ]),
       );
 }
