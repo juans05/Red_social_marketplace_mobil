@@ -32,6 +32,13 @@ class _ShellState extends State<Shell> {
     super.initState();
     refreshHolds();
     refreshChatUnread();
+    startChatSocket();
+  }
+
+  @override
+  void dispose() {
+    stopChatSocket();
+    super.dispose();
   }
 
   @override
@@ -1662,23 +1669,26 @@ const reportReasons = {
   'OTHER': 'Otro motivo',
 };
 
-Future<void> showReportSheet(BuildContext context, String videoId) async {
+/// Denunciar un video o un mensaje del chat (targetType 'DIRECT_MESSAGE'; sin derechos de autor).
+Future<void> showReportSheet(BuildContext context, String id, {String targetType = 'VIDEO'}) async {
+  final video = targetType == 'VIDEO';
   final reason = await showModalBottomSheet<String>(
     context: context,
     showDragHandle: true,
     builder: (c) => ListView(shrinkWrap: true, children: [
-      const ListTile(title: Text('¿Por qué denuncias este video?', style: TextStyle(fontWeight: FontWeight.w700))),
-      for (final MapEntry(:key, :value) in reportReasons.entries) ListTile(title: Text(value), onTap: () => Navigator.pop(c, key)),
+      ListTile(title: Text(video ? '¿Por qué denuncias este video?' : '¿Por qué denuncias este mensaje?', style: const TextStyle(fontWeight: FontWeight.w700))),
+      for (final MapEntry(:key, :value) in reportReasons.entries)
+        if (video || key != 'COPYRIGHT') ListTile(title: Text(value), onTap: () => Navigator.pop(c, key)),
     ]),
   );
   if (reason == null || !context.mounted) return;
-  await Navigator.of(context).push(MaterialPageRoute(builder: (_) => ReportScreen(videoId: videoId, reason: reason)));
+  await Navigator.of(context).push(MaterialPageRoute(builder: (_) => ReportScreen(videoId: id, reason: reason, targetType: targetType)));
 }
 
 /// Confirmación de la denuncia. Derechos de autor exige los datos del titular (aviso de retiro).
 class ReportScreen extends StatefulWidget {
-  const ReportScreen({super.key, required this.videoId, required this.reason});
-  final String videoId, reason;
+  const ReportScreen({super.key, required this.videoId, required this.reason, this.targetType = 'VIDEO'});
+  final String videoId, reason, targetType;
   @override
   State<ReportScreen> createState() => _ReportScreenState();
 }
@@ -1692,7 +1702,7 @@ class _ReportScreenState extends State<ReportScreen> with Busy {
   Future<void> _send() => run(() async {
         final messenger = ScaffoldMessenger.of(context), nav = Navigator.of(context);
         await api.request('POST', '/reports', body: {
-          'targetType': 'VIDEO',
+          'targetType': widget.targetType,
           'targetId': widget.videoId,
           'reason': widget.reason,
           if (_details.text.trim().isNotEmpty) 'details': _details.text.trim(),

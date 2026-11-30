@@ -1,9 +1,11 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'api.dart';
 import 'main.dart' show Busy;
-import 'social.dart' show openProfile;
+import 'package:socket_io_client/socket_io_client.dart' as io;
+import 'social.dart' show openProfile, showReportSheet;
 import 'theme.dart';
 
 typedef Json = Map<String, dynamic>;
@@ -14,6 +16,35 @@ Future<void> refreshChatUnread() async {
   try {
     chatUnread.value = ((await api.request('GET', '/chats/unread')) as Json)['chats'] as int;
   } catch (_) {}
+}
+
+/// Mensajes nuevos en tiempo real: {conversationId, message}. Lo escuchan la lista y la conversación abierta.
+final chatEvents = StreamController<Json>.broadcast();
+io.Socket? _socket;
+Timer? _retry;
+
+/// Conecta el socket del chat. Si el servidor lo rechaza (sesión vencida), renueva la sesión y reintenta.
+void startChatSocket() {
+  stopChatSocket();
+  final s = _socket = chatSocket();
+  s.on('message', (d) {
+    chatEvents.add((d as Map).cast<String, dynamic>());
+    refreshChatUnread();
+  });
+  s.onConnect((_) => refreshChatUnread()); // lo que llegó mientras estaba desconectado
+  s.on('unauthorized', (_) {
+    if (_socket != s) return;
+    _retry = Timer(const Duration(seconds: 5), () async {
+      await refreshChatUnread(); // petición con sesión: renueva el token si venció
+      if (_socket == s && api.user.value != null) startChatSocket();
+    });
+  });
+}
+
+void stopChatSocket() {
+  _retry?.cancel();
+  _socket?.dispose();
+  _socket = null;
 }
 
 String _when(String iso) {
@@ -46,10 +77,14 @@ class ChatsScreen extends StatefulWidget {
 class _ChatsScreenState extends State<ChatsScreen> with Busy {
   List<Json>? _chats;
   Timer? _poll;
+  late final StreamSubscription<Json> _sub = chatEvents.stream.listen((_) {
+    if (widget.active) _load(quiet: true);
+  });
 
   @override
   void initState() {
     super.initState();
+    _sub;
     if (widget.active) _start();
   }
 
@@ -63,12 +98,13 @@ class _ChatsScreenState extends State<ChatsScreen> with Busy {
   void _start() {
     _load();
     _poll?.cancel();
-    _poll = Timer.periodic(const Duration(seconds: 10), (_) => _load(quiet: true));
+    _poll = Timer.periodic(const Duration(seconds: 30), (_) => _load(quiet: true));
   }
 
   @override
   void dispose() {
     _poll?.cancel();
+    _sub.cancel();
     super.dispose();
   }
 
@@ -231,7 +267,7 @@ class _FriendPickerState extends State<_FriendPicker> {
   }
 }
 
-/// Conversación 1 a 1. Consulta cada 4 s mientras está abierta.
+/// Conversación 1 a 1. Los mensajes llegan por el socket; además consulta cada 20 s por si se cortó.
 class ChatScreen extends StatefulWidget {
   const ChatScreen({super.key, required this.id, required this.other});
   final String id;
@@ -244,6 +280,7 @@ class _ChatScreenState extends State<ChatScreen> {
   final _items = <Json>[]; // del más nuevo al más antiguo
   final _text = TextEditingController();
   Timer? _poll;
+  StreamSubscription<Json>? _sub;
   bool _canWrite = true, _hasMore = false, _sending = false, _loaded = false;
   String? _error;
 
@@ -251,12 +288,15 @@ class _ChatScreenState extends State<ChatScreen> {
   void initState() {
     super.initState();
     _latest();
-    _poll = Timer.periodic(const Duration(seconds: 4), (_) => _latest());
+    _poll = Timer.periodic(const Duration(seconds: 20), (_) => _latest());
+    // Volver a pedir (y no solo insertar) marca la conversación como leída.
+    _sub = chatEvents.stream.where((e) => e['conversationId'] == widget.id).listen((_) => _latest().then((_) => refreshChatUnread()));
   }
 
   @override
   void dispose() {
     _poll?.cancel();
+    _sub?.cancel();
     _text.dispose();
     super.dispose();
   }
@@ -308,6 +348,32 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
+  // Mantener presionado un mensaje recibido: copiar o denunciar.
+  void _options(Json m) => showModalBottomSheet<void>(
+        context: context,
+        builder: (c) => SafeArea(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            ListTile(
+              leading: const Icon(Icons.copy_rounded),
+              title: const Text('Copiar'),
+              onTap: () {
+                Navigator.pop(c);
+                Clipboard.setData(ClipboardData(text: m['body'] as String));
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.flag_outlined, color: danger),
+              title: const Text('Denunciar mensaje', style: TextStyle(color: danger)),
+              subtitle: const Text('Solo lo verá el equipo de moderación. Para dejar de recibir mensajes, bloquea a la persona desde su perfil.'),
+              onTap: () {
+                Navigator.pop(c);
+                showReportSheet(context, m['id'] as String, targetType: 'DIRECT_MESSAGE');
+              },
+            ),
+          ]),
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
     final o = widget.other, me = api.user.value?['id'];
@@ -352,7 +418,11 @@ class _ChatScreenState extends State<ChatScreen> {
                       itemBuilder: (_, i) {
                         if (i == _items.length) return Center(child: TextButton(onPressed: _older, child: const Text('Ver mensajes anteriores')));
                         final m = _items[i];
-                        return _Bubble(text: m['body'] as String, time: _when(m['createdAt'] as String), mine: m['senderId'] == me);
+                        final mine = m['senderId'] == me;
+                        return GestureDetector(
+                          onLongPress: mine ? null : () => _options(m),
+                          child: _Bubble(text: m['body'] as String, time: _when(m['createdAt'] as String), mine: mine),
+                        );
                       },
                     ),
         ),

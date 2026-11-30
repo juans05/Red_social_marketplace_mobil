@@ -12,7 +12,7 @@ class ModerationScreen extends StatefulWidget {
 }
 
 class _ModerationScreenState extends State<ModerationScreen> with Busy {
-  List<Json> _queue = [];
+  List<Json> _queue = [], _messages = [];
   String? _code;
 
   @override
@@ -26,6 +26,7 @@ class _ModerationScreenState extends State<ModerationScreen> with Busy {
     await run(() async {
       try {
         _queue = ((await api.request('GET', '/moderation/videos')) as List).cast<Json>();
+        _messages = ((await api.request('GET', '/moderation/messages')) as List).cast<Json>();
       } on ApiException catch (e) {
         _code = e.code;
         rethrow;
@@ -80,6 +81,42 @@ class _ModerationScreenState extends State<ModerationScreen> with Busy {
     }
   }
 
+  Future<void> _resolve(Json m, bool remove) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final r = await api.request('POST', '/moderation/messages/${m['id']}/${remove ? 'remove' : 'dismiss'}') as Json;
+      messenger.showSnackBar(SnackBar(
+          content: Text(!remove ? 'Denuncia descartada' : r['senderSuspended'] == true ? 'Mensaje borrado. La cuenta quedó suspendida' : 'Mensaje borrado y strike sumado')));
+      _load();
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text(errorText(e))));
+    }
+  }
+
+  Widget _message(Json m) {
+    final sender = m['sender'] as Json, reports = (m['reports'] as List).cast<Json>();
+    return Card(
+      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('@${sender['username']}${(m['senderStrikes'] as int) > 0 ? ' · ${m['senderStrikes']} strike(s)' : ''}', style: const TextStyle(fontWeight: FontWeight.w700)),
+          const SizedBox(height: 6),
+          Text('${m['body']}'),
+          const SizedBox(height: 6),
+          Text(
+            reports.map((r) => '${reportReasons[r['reason']] ?? r['reason']}${r['details'] == null ? '' : ': ${r['details']}'}').join('\n'),
+            style: const TextStyle(color: Colors.black54, fontSize: 13),
+          ),
+          Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+            TextButton(onPressed: () => _resolve(m, false), child: const Text('Descartar')),
+            FilledButton(onPressed: () => _resolve(m, true), child: const Text('Borrar y sumar strike')),
+          ]),
+        ]),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(title: const Text('Moderación'), actions: [
@@ -94,6 +131,12 @@ class _ModerationScreenState extends State<ModerationScreen> with Busy {
               Padding(padding: const EdgeInsets.all(16), child: FilledButton(onPressed: _enableMfa, child: const Text('Activar MFA'))),
             if (_code == 'MFA_SESSION_REQUIRED')
               Padding(padding: const EdgeInsets.all(16), child: FilledButton(onPressed: api.logout, child: const Text('Volver a entrar con mi código'))),
+            if (_messages.isNotEmpty) ...[
+              const Padding(padding: EdgeInsets.fromLTRB(16, 16, 16, 4), child: Text('Mensajes denunciados', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16))),
+              for (final m in _messages) _message(m),
+              const Divider(height: 32),
+              const Padding(padding: EdgeInsets.fromLTRB(16, 0, 16, 4), child: Text('Videos', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16))),
+            ],
             if (!loading && error == null && _queue.isEmpty)
               const Padding(padding: EdgeInsets.all(32), child: Text('No hay videos pendientes', textAlign: TextAlign.center)),
             for (final v in _queue)

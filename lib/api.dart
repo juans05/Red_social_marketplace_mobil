@@ -196,4 +196,13 @@ io.Socket liveSocket(String liveId) {
   return s..connect();
 }
 
+/// Avisos en tiempo real del chat (sala propia del usuario).
+io.Socket chatSocket() {
+  final base = Uri.parse(apiUrl);
+  return io.io(
+    '${base.scheme}://${base.authority}/chat',
+    io.OptionBuilder().setTransports(['websocket']).disableAutoConnect().enableForceNew().setAuth({'token': api.accessToken ?? ''}).build(),
+  )..connect();
+}
+
 final api = ApiClient();
