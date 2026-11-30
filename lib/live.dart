@@ -17,14 +17,15 @@ typedef Json = Map<String, dynamic>;
 void openLive(BuildContext context, String id) =>
     Navigator.of(context).push(MaterialPageRoute(fullscreenDialog: true, builder: (_) => LiveViewerScreen(liveId: id)));
 
-/// Tira horizontal de quienes están en vivo (arriba del inicio).
-class LiveStrip extends StatefulWidget {
-  const LiveStrip({super.key});
+/// "LIVE" arriba a la izquierda del inicio: cuántos están en vivo y, al tocarlo, quiénes.
+class LivesButton extends StatefulWidget {
+  const LivesButton({super.key, this.dark = true});
+  final bool dark;
   @override
-  State<LiveStrip> createState() => _LiveStripState();
+  State<LivesButton> createState() => _LivesButtonState();
 }
 
-class _LiveStripState extends State<LiveStrip> {
+class _LivesButtonState extends State<LivesButton> {
   List<Json> _lives = [];
   Timer? _poll;
 
@@ -45,37 +46,100 @@ class _LiveStripState extends State<LiveStrip> {
         if (mounted) setState(() => _lives = (r as List).cast<Json>());
       }).catchError((_) {});
 
+  Widget _avatar(BuildContext context, Json l) {
+    final host = l['host'] as Json, aud = l['visibility'] as String?;
+    final private = aud == 'FRIENDS' || aud == 'CLOSE_FRIENDS';
+    return Semantics(
+      button: true,
+      label: 'LIVE${private ? ' para ${audiences[aud]!.$3.toLowerCase()}' : ''} de ${host['username']}: ${l['title']}',
+      excludeSemantics: true,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: () {
+          Navigator.pop(context);
+          openLive(context, l['id'] as String);
+        },
+        child: SizedBox(
+          width: 76,
+          child: Column(children: [
+            Stack(clipBehavior: Clip.none, alignment: Alignment.bottomCenter, children: [
+              Container(
+                padding: const EdgeInsets.all(2.5),
+                decoration: BoxDecoration(shape: BoxShape.circle, color: switch (aud) { 'FRIENDS' => blue, 'CLOSE_FRIENDS' => green, _ => coral }),
+                child: Container(padding: const EdgeInsets.all(2), decoration: const BoxDecoration(shape: BoxShape.circle, color: Colors.white), child: Avatar(user: host, size: 56)),
+              ),
+              if (private) Positioned(top: -2, right: -2, child: AudienceBadge(audience: aud!)),
+              const Positioned(bottom: -6, child: LiveBadge(small: true)),
+            ]),
+            const SizedBox(height: 10),
+            Text('${host['username']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+            Text('${l['viewers'] ?? 0} viendo', style: const TextStyle(fontSize: 11, color: muted)),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  void _open() {
+    _load();
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.white,
+      builder: (c) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text('En vivo ahora', style: display(20), textAlign: TextAlign.center),
+            const SizedBox(height: 16),
+            if (_lives.isEmpty) ...[
+              const Icon(Icons.sensors_off_rounded, size: 44, color: muted),
+              const SizedBox(height: 8),
+              const Text('Nadie está en vivo en este momento', textAlign: TextAlign.center, style: TextStyle(color: muted)),
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                style: FilledButton.styleFrom(backgroundColor: coral, foregroundColor: ink),
+                icon: const Icon(Icons.sensors_rounded),
+                label: const Text('Hacer un LIVE'),
+                onPressed: () {
+                  Navigator.pop(c);
+                  Navigator.of(context).push(MaterialPageRoute(fullscreenDialog: true, builder: (_) => const CreateScreen()));
+                },
+              ),
+            ] else
+              Wrap(spacing: 8, runSpacing: 16, alignment: WrapAlignment.center, children: [for (final l in _lives) _avatar(c, l)]),
+          ]),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    if (_lives.isEmpty) return const SizedBox.shrink();
-    return SizedBox(
-      height: 96,
-      child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 12), children: [
-        for (final l in _lives)
-          Semantics(
-            button: true,
-            label: 'LIVE${l['visibility'] == 'PUBLIC' || l['visibility'] == null ? '' : ' para ${audiences[l['visibility']]?.$3.toLowerCase()}'} de ${(l['host'] as Json)['username']}: ${l['title']}',
-            child: InkWell(
-              onTap: () => openLive(context, l['id'] as String),
-              child: SizedBox(
-                width: 72,
-                child: Column(children: [
-                  Stack(clipBehavior: Clip.none, alignment: Alignment.bottomCenter, children: [
-                    Container(
-                      padding: const EdgeInsets.all(2.5),
-                      decoration: BoxDecoration(shape: BoxShape.circle, color: switch (l['visibility']) { 'FRIENDS' => blue, 'CLOSE_FRIENDS' => green, _ => coral }),
-                      child: Container(padding: const EdgeInsets.all(2), decoration: const BoxDecoration(shape: BoxShape.circle, color: cream), child: Avatar(user: l['host'] as Json, size: 52)),
-                    ),
-                    if (l['visibility'] == 'FRIENDS' || l['visibility'] == 'CLOSE_FRIENDS') Positioned(top: -2, right: -2, child: AudienceBadge(audience: l['visibility'] as String)),
-                    const Positioned(bottom: -6, child: LiveBadge(small: true)),
-                  ]),
-                  const SizedBox(height: 10),
-                  Text('${(l['host'] as Json)['username']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11, color: muted)),
-                ]),
+    final fg = widget.dark ? Colors.white : ink;
+    final n = _lives.length;
+    return Semantics(
+      button: true,
+      label: n == 0 ? 'LIVE' : 'LIVE, $n en vivo',
+      excludeSemantics: true,
+      child: InkWell(
+        onTap: _open,
+        borderRadius: BorderRadius.circular(10),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+          decoration: BoxDecoration(border: Border.all(color: fg, width: 1.6), borderRadius: BorderRadius.circular(9)),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Text('LIVE', style: TextStyle(color: fg, fontWeight: FontWeight.w900, fontSize: 12, letterSpacing: 0.5)),
+            if (n > 0) ...[
+              const SizedBox(width: 5),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                decoration: BoxDecoration(color: coral, borderRadius: BorderRadius.circular(6)),
+                child: Text('$n', style: const TextStyle(color: ink, fontWeight: FontWeight.w800, fontSize: 11)),
               ),
-            ),
-          ),
-      ]),
+            ],
+          ]),
+        ),
+      ),
     );
   }
 }
@@ -865,7 +929,7 @@ class _CreateScreenState extends State<CreateScreen> with Busy {
         color: Colors.black,
         padding: EdgeInsets.only(top: 10, bottom: 10 + MediaQuery.paddingOf(context).bottom),
         child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-          _tab('VIDEO', _mode == CreateMode.video, () => setState(() => _mode = CreateMode.video)),
+          _tab('SHORT', _mode == CreateMode.video, () => setState(() => _mode = CreateMode.video)),
           _tab('LIVE', _mode == CreateMode.live, () => setState(() => _mode = CreateMode.live)),
           _tab('COMUNIDAD', false, () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const CommunitiesScreen(pickToPost: true)))),
         ]),

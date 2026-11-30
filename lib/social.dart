@@ -24,7 +24,7 @@ class Shell extends StatefulWidget {
 }
 
 class _ShellState extends State<Shell> {
-  int _tab = 0;
+  int _tab = 0; // 0 Inicio, 1 Explorar, 2 Comunidades, 3 Perfil. "Crear" (al centro de la barra) abre una hoja, no es pestaña.
 
   @override
   void initState() {
@@ -33,129 +33,164 @@ class _ShellState extends State<Shell> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-        body: IndexedStack(index: _tab, children: [
-          const HomeScreen(),
-          const ExploreScreen(),
-          const CommunitiesScreen(),
-          HoldsScreen(active: _tab == 3),
-          MyProfileScreen(user: widget.user),
-        ]),
-        bottomNavigationBar: ValueListenableBuilder(
-          valueListenable: holdsCount,
-          builder: (_, n, _) => NavigationBar(
-            labelBehavior: NavigationDestinationLabelBehavior.alwaysHide,
-            height: 58,
-            selectedIndex: _tab,
-            onDestinationSelected: (i) {
-              setState(() => _tab = i);
-              if (i == 3) refreshHolds();
-            },
-            destinations: [
-              const NavigationDestination(icon: Icon(Icons.home_outlined, size: 28), selectedIcon: Icon(Icons.home_rounded, size: 28), label: 'Inicio'),
-              const NavigationDestination(icon: Icon(Icons.search_rounded, size: 28), selectedIcon: Icon(Icons.manage_search_rounded, size: 30), label: 'Explorar'),
-              const NavigationDestination(icon: Icon(Icons.groups_outlined, size: 28), selectedIcon: Icon(Icons.groups_rounded, size: 28), label: 'Comunidades'),
-              NavigationDestination(
-                icon: Badge(isLabelVisible: n > 0, label: Text('$n'), backgroundColor: coral, textColor: ink, child: const Icon(Icons.shopping_bag_outlined, size: 28)),
-                selectedIcon: Badge(isLabelVisible: n > 0, label: Text('$n'), backgroundColor: coral, textColor: ink, child: const Icon(Icons.shopping_bag_rounded, size: 28)),
-                label: 'Separados',
+  Widget build(BuildContext context) => ValueListenableBuilder(
+        valueListenable: homeOnShorts,
+        builder: (context, shorts, _) {
+          final dark = _tab == 0 && shorts; // sobre los shorts la barra es negra, como en las apps de video
+          final fg = dark ? Colors.white : ink, dim = dark ? Colors.white60 : muted;
+          return Scaffold(
+            body: IndexedStack(index: _tab, children: [
+              HomeScreen(visible: _tab == 0),
+              const ExploreScreen(),
+              const CommunitiesScreen(),
+              MyProfileScreen(user: widget.user),
+            ]),
+            bottomNavigationBar: Theme(
+              data: Theme.of(context).copyWith(
+                navigationBarTheme: Theme.of(context).navigationBarTheme.copyWith(
+                      backgroundColor: dark ? Colors.black : Colors.white,
+                      iconTheme: WidgetStateProperty.resolveWith((s) => IconThemeData(color: s.contains(WidgetState.selected) ? fg : dim)),
+                    ),
               ),
-              NavigationDestination(
-                icon: ValueListenableBuilder(valueListenable: api.user, builder: (_, u, _) => Avatar(user: u ?? widget.user, size: 30)),
-                selectedIcon: Container(
-                  padding: const EdgeInsets.all(2),
-                  decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: ink, width: 2)),
-                  child: ValueListenableBuilder(valueListenable: api.user, builder: (_, u, _) => Avatar(user: u ?? widget.user, size: 28)),
-                ),
-                label: 'Perfil',
+              child: NavigationBar(
+                labelBehavior: NavigationDestinationLabelBehavior.alwaysHide,
+                height: 58,
+                selectedIndex: _tab < 2 ? _tab : _tab + 1,
+                onDestinationSelected: (i) {
+                  if (i == 2) {
+                    showCreateSheet(context);
+                    return;
+                  }
+                  setState(() => _tab = i < 2 ? i : i - 1);
+                },
+                destinations: [
+                  const NavigationDestination(icon: Icon(Icons.home_outlined, size: 28), selectedIcon: Icon(Icons.home_rounded, size: 28), label: 'Inicio'),
+                  const NavigationDestination(icon: Icon(Icons.search_rounded, size: 28), selectedIcon: Icon(Icons.manage_search_rounded, size: 30), label: 'Explorar'),
+                  NavigationDestination(
+                    icon: Container(
+                      width: 46,
+                      height: 32,
+                      decoration: BoxDecoration(color: coral, borderRadius: BorderRadius.circular(10)),
+                      child: const Icon(Icons.add_rounded, color: ink, size: 26),
+                    ),
+                    label: 'Crear',
+                  ),
+                  const NavigationDestination(icon: Icon(Icons.groups_outlined, size: 28), selectedIcon: Icon(Icons.groups_rounded, size: 28), label: 'Comunidades'),
+                  NavigationDestination(
+                    icon: ValueListenableBuilder(valueListenable: api.user, builder: (_, u, _) => Avatar(user: u ?? widget.user, size: 30)),
+                    selectedIcon: Container(
+                      padding: const EdgeInsets.all(2),
+                      decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: fg, width: 2)),
+                      child: ValueListenableBuilder(valueListenable: api.user, builder: (_, u, _) => Avatar(user: u ?? widget.user, size: 28)),
+                    ),
+                    label: 'Perfil',
+                  ),
+                ],
               ),
-            ],
-          ),
-        ),
+            ),
+          );
+        },
       );
 }
 
-/// Inicio: "Siguiendo" (videos y LIVEs de la gente) y "Compras" (LIVEs de venta). "Crear" abre las opciones de publicar.
+/// true mientras el inicio muestra shorts (la barra inferior se vuelve negra).
+final homeOnShorts = ValueNotifier<bool>(true);
+
+/// Inicio: shorts a pantalla completa ("Siguiendo" y "Para ti") y "Compras" (LIVEs de venta).
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key});
+  const HomeScreen({super.key, this.visible = true});
+  final bool visible; // si la pestaña no se ve, ningún short suena
   @override
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  bool _shop = false;
+  int _tab = 1; // 0 Siguiendo, 1 Para ti, 2 Compras
 
-  // Siguiendo; si aún no sigue a nadie, lo reciente de la comunidad para que el inicio nunca quede vacío.
-  static Future<Json> _feed(String? cursor) async {
-    final c = cursor == null ? '' : '&cursor=$cursor';
-    if (cursor == null || !cursor.startsWith('fy:')) {
-      final r = await api.request('GET', '/feed?tab=following${cursor == null ? '' : c}') as Json;
-      if ((r['items'] as List).isNotEmpty || cursor != null) return r;
-    }
-    final r = await api.request('GET', '/feed?tab=for_you${cursor == null ? '' : '&cursor=${cursor.replaceFirst('fy:', '')}'}') as Json;
-    return {'items': r['items'], 'nextCursor': r['nextCursor'] == null ? null : 'fy:${r['nextCursor']}'};
+  static Loader _feed(String tab) => (cursor) async => await api.request('GET', '/feed?tab=$tab${cursor == null ? '' : '&cursor=$cursor'}') as Json;
+
+  void _go(int i) {
+    setState(() => _tab = i);
+    homeOnShorts.value = i != 2;
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(
-          titleSpacing: 16,
-          title: Row(children: [
-            Text('liveza', style: display(24, weight: FontWeight.w800)),
-            // En teléfonos angostos se achica en vez de cortar el texto.
-            Expanded(
-              child: Align(
-                alignment: Alignment.centerRight,
-                child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Container(
-                  padding: const EdgeInsets.all(3),
-                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(999), border: Border.all(color: line)),
-                  child: Row(mainAxisSize: MainAxisSize.min, children: [
-                    for (final (label, shop) in [('Siguiendo', false), ('Compras', true)])
-                      Semantics(
-                        selected: _shop == shop,
-                        button: true,
-                        child: Material(
-                          color: _shop == shop ? ink : Colors.transparent,
-                          shape: const StadiumBorder(),
+  Widget build(BuildContext context) {
+    final shorts = _tab != 2;
+    final fg = shorts ? Colors.white : ink, dim = shorts ? Colors.white70 : muted;
+    const shadow = [Shadow(blurRadius: 6, color: Colors.black45)];
+    return Scaffold(
+      backgroundColor: shorts ? Colors.black : cream,
+      body: Stack(children: [
+        Positioned.fill(
+          child: IndexedStack(index: _tab, children: [
+            VideoFeed(load: _feed('following'), visible: widget.visible && _tab == 0, empty: 'Aquí verás los shorts de quienes sigues.\nEmpieza por "Para ti" y sigue a quien te guste.'),
+            VideoFeed(load: _feed('for_you'), visible: widget.visible && _tab == 1, empty: 'Todavía no hay shorts publicados'),
+            const SafeArea(child: Padding(padding: EdgeInsets.only(top: 56), child: ShopHome())),
+          ]),
+        ),
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          child: SafeArea(
+          child: SizedBox(
+            height: 56,
+            child: Row(children: [
+              const SizedBox(width: 8),
+              LivesButton(dark: shorts),
+              Expanded(
+                child: Center(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      for (final (i, label) in [(0, 'Siguiendo'), (1, 'Para ti'), (2, 'Compras')])
+                        Semantics(
+                          selected: _tab == i,
+                          button: true,
                           child: InkWell(
-                            customBorder: const StadiumBorder(),
-                            onTap: () => setState(() => _shop = shop),
+                            onTap: () => _go(i),
+                            borderRadius: BorderRadius.circular(8),
                             child: Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                              child: Text(label, maxLines: 1, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: _shop == shop ? Colors.white : muted)),
+                              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+                              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                                Text(label,
+                                    style: TextStyle(
+                                        color: _tab == i ? fg : dim, fontSize: 16, fontWeight: _tab == i ? FontWeight.w800 : FontWeight.w600, shadows: shorts ? shadow : null)),
+                                const SizedBox(height: 4),
+                                Container(width: 22, height: 3, decoration: BoxDecoration(color: _tab == i ? fg : Colors.transparent, borderRadius: BorderRadius.circular(2))),
+                              ]),
                             ),
                           ),
                         ),
-                      ),
-                  ]),
+                    ]),
+                  ),
                 ),
               ),
+              ValueListenableBuilder(
+                valueListenable: holdsCount,
+                builder: (_, n, _) => IconButton(
+                  tooltip: n > 0 ? 'Separados, $n' : 'Separados',
+                  icon: Badge(
+                    isLabelVisible: n > 0,
+                    label: Text('$n'),
+                    backgroundColor: coral,
+                    textColor: ink,
+                    child: Icon(Icons.shopping_bag_outlined, color: fg, size: 27, shadows: shorts ? shadow : null),
+                  ),
+                  onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const HoldsScreen(active: true))),
+                ),
               ),
-            ),
-          ]),
-          actions: [
-            Padding(
-              padding: const EdgeInsets.only(right: 12),
-              child: IconButton.filled(
-                tooltip: 'Crear',
-                style: IconButton.styleFrom(backgroundColor: coral, foregroundColor: ink),
-                icon: const Icon(Icons.add_rounded, size: 26),
-                onPressed: () => showCreateSheet(context),
-              ),
-            ),
-          ],
+              const SizedBox(width: 4),
+            ]),
+          ),
+          ),
         ),
-        body: IndexedStack(index: _shop ? 1 : 0, children: [
-          Column(children: [
-            const LiveStrip(),
-            Expanded(child: VideoFeed(load: _feed, empty: 'Todavía no hay videos publicados')),
-          ]),
-          const ShopHome(),
-        ]),
-      );
+      ]),
+    );
+  }
 }
+
 
 /// "Crear": lista simple con íconos; cada opción abre el estudio de cámara o la pantalla que corresponde.
 Future<void> showCreateSheet(BuildContext context) {
@@ -173,7 +208,7 @@ Future<void> showCreateSheet(BuildContext context) {
         Text('Crear', style: display(20)),
         const SizedBox(height: 10),
         const Divider(),
-        _CreateRow(icon: Icons.slow_motion_video_rounded, label: 'Video', onTap: () => go(const CreateScreen(mode: CreateMode.video), full: true)),
+        _CreateRow(icon: Icons.slow_motion_video_rounded, label: 'Short', onTap: () => go(const CreateScreen(mode: CreateMode.video), full: true)),
         _CreateRow(icon: Icons.sensors_rounded, label: 'LIVE', onTap: () => go(const CreateScreen(), full: true)),
         if (seller) _CreateRow(icon: Icons.storefront_rounded, label: 'LIVE de venta', onTap: () => go(const CreateScreen(commerce: true), full: true)),
         _CreateRow(icon: Icons.forum_outlined, label: 'Publicación en comunidad', onTap: () => go(const CommunitiesScreen(pickToPost: true))),
@@ -220,10 +255,10 @@ Future<void> publishVideoFlow(BuildContext context, {ImageSource source = ImageS
   if (video == null || !context.mounted) return;
   final caption = await showDialog<String>(context: context, builder: (_) => const CaptionDialog());
   if (caption == null) return;
-  messenger.showSnackBar(const SnackBar(content: Text('Subiendo video… puede tardar unos minutos'), duration: Duration(seconds: 3)));
+  messenger.showSnackBar(const SnackBar(content: Text('Subiendo short… puede tardar unos minutos'), duration: Duration(seconds: 3)));
   try {
     await api.publishVideo(video.path, caption: caption);
-    messenger.showSnackBar(const SnackBar(content: Text('Video enviado. Lo revisaremos antes de publicarlo y te avisaremos')));
+    messenger.showSnackBar(const SnackBar(content: Text('Short enviado. Lo revisaremos antes de publicarlo y te avisaremos')));
   } catch (e) {
     messenger.showSnackBar(SnackBar(content: Text(errorText(e))));
   }
@@ -231,11 +266,12 @@ Future<void> publishVideoFlow(BuildContext context, {ImageSource source = ImageS
 
 /// Feed vertical por cursor. Con [initial] arranca desde una lista ya cargada (grilla de perfil o Explorar).
 class VideoFeed extends StatefulWidget {
-  const VideoFeed({super.key, this.load, this.initial, this.initialIndex = 0, this.empty = 'No hay videos'});
+  const VideoFeed({super.key, this.load, this.initial, this.initialIndex = 0, this.empty = 'No hay shorts', this.visible = true});
   final Loader? load;
   final List<Json>? initial;
   final int initialIndex;
   final String empty;
+  final bool visible; // oculto (otra pestaña): ningún short reproduce
   @override
   State<VideoFeed> createState() => _VideoFeedState();
 }
@@ -291,11 +327,16 @@ class _VideoFeedState extends State<VideoFeed> {
     if (_items.isEmpty) {
       return Center(
         child: _loading
-            ? const CircularProgressIndicator()
-            : Column(mainAxisSize: MainAxisSize.min, children: [
-                Text(_error ?? widget.empty, textAlign: TextAlign.center, style: const TextStyle(color: muted)),
-                TextButton(onPressed: _refresh, child: const Text('Reintentar')),
-              ]),
+            ? const CircularProgressIndicator(color: Colors.white)
+            : Padding(
+                padding: const EdgeInsets.all(32),
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  const Icon(Icons.slow_motion_video_rounded, color: Colors.white38, size: 52),
+                  const SizedBox(height: 10),
+                  Text(_error ?? widget.empty, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70, fontSize: 15, height: 1.4)),
+                  TextButton(onPressed: _refresh, child: const Text('Reintentar', style: TextStyle(color: Colors.white))),
+                ]),
+              ),
       );
     }
     return RefreshIndicator(
@@ -308,13 +349,13 @@ class _VideoFeedState extends State<VideoFeed> {
           setState(() => _current = i);
           if (i >= _items.length - 3) _more(); // precarga antes de llegar al final
         },
-        itemBuilder: (_, i) => VideoPage(key: ValueKey(_items[i]['id']), video: _items[i], active: i == _current),
+        itemBuilder: (_, i) => VideoPage(key: ValueKey(_items[i]['id']), video: _items[i], active: widget.visible && i == _current),
       ),
     );
   }
 }
 
-/// Un video dentro de su marco (no a pantalla completa): autor arriba, acciones en fila abajo.
+/// Un short a pantalla completa: acciones a la derecha y autor con descripción abajo.
 /// Solo el visible reproduce; los demás liberan el reproductor.
 class VideoPage extends StatefulWidget {
   const VideoPage({super.key, required this.video, required this.active, this.actions = true});
@@ -405,84 +446,121 @@ class _VideoPageState extends State<VideoPage> {
     if (n != null && mounted) setState(() => _comments = n);
   }
 
+  void _more() => showModalBottomSheet<void>(
+        context: context,
+        builder: (c) => SafeArea(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            ListTile(
+              leading: const Icon(Icons.person_outline_rounded),
+              title: const Text('Ver perfil'),
+              onTap: () {
+                Navigator.pop(c);
+                openProfile(context, (widget.video['owner'] as Json)['username'] as String);
+              },
+            ),
+            if (api.user.value != null)
+              ListTile(
+                leading: const Icon(Icons.flag_outlined, color: danger),
+                title: const Text('Denunciar', style: TextStyle(color: danger)),
+                onTap: () {
+                  Navigator.pop(c);
+                  showReportSheet(context, widget.video['id'] as String);
+                },
+              ),
+          ]),
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
     final v = widget.video, owner = v['owner'] as Json, c = _c;
     final thumb = v['thumbnailUrl'] as String?;
     final caption = v['caption'] as String?;
-    Widget action(IconData icon, String label, VoidCallback? onTap, {Color color = ink, String? tooltip}) => Semantics(
+    const shadow = [Shadow(blurRadius: 8, color: Colors.black54)];
+    Widget rail(IconData icon, String label, VoidCallback? onTap, {Color color = Colors.white, required String tooltip}) => Semantics(
           button: true,
-          label: tooltip ?? label,
+          label: tooltip,
+          excludeSemantics: true,
           child: InkWell(
-            borderRadius: BorderRadius.circular(20),
+            customBorder: const CircleBorder(),
             onTap: onTap,
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                Icon(icon, size: 24, color: color),
-                if (label.isNotEmpty) ...[const SizedBox(width: 6), Text(label, style: const TextStyle(fontWeight: FontWeight.w600))],
+              padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+              child: Column(children: [
+                Icon(icon, size: 34, color: color, shadows: shadow),
+                if (label.isNotEmpty) Text(label, style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w700, shadows: shadow)),
               ]),
             ),
           ),
         );
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        InkWell(
-          onTap: () => openProfile(context, owner['username'] as String),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Row(children: [
-              Avatar(user: owner, size: 36),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text('${owner['displayName'] ?? owner['username']}', style: const TextStyle(fontWeight: FontWeight.w700)),
-                  Text('@${owner['username']}', style: const TextStyle(color: muted, fontSize: 13)),
-                ]),
-              ),
-            ]),
-          ),
-        ),
-        Expanded(
-          child: GestureDetector(
-            onTap: () {
-              if (c == null || !c.value.isInitialized) return;
-              c.value.isPlaying ? c.pause() : c.play();
-              setState(() {});
-            },
-            onDoubleTap: api.user.value == null || _liked ? null : _toggleLike,
-            child: ClipRRect(
-              borderRadius: card,
-              child: Stack(fit: StackFit.expand, children: [
-                const ColoredBox(color: ink),
-                if (c != null && c.value.isInitialized)
-                  FittedBox(fit: BoxFit.cover, clipBehavior: Clip.hardEdge, child: SizedBox(width: c.value.size.width, height: c.value.size.height, child: VideoPlayer(c)))
-                else if (thumb != null)
-                  Image.network(thumb, fit: BoxFit.cover, errorBuilder: (_, _, _) => const SizedBox()),
-                if (c != null && c.value.isInitialized && !c.value.isPlaying)
-                  const Center(child: Icon(Icons.play_arrow_rounded, size: 72, color: Colors.white70, semanticLabel: 'En pausa')),
-              ]),
+    return GestureDetector(
+      onTap: () {
+        if (c == null || !c.value.isInitialized) return;
+        c.value.isPlaying ? c.pause() : c.play();
+        setState(() {});
+      },
+      onDoubleTap: api.user.value == null || _liked ? null : _toggleLike,
+      child: Stack(fit: StackFit.expand, children: [
+        const ColoredBox(color: Colors.black),
+        if (c != null && c.value.isInitialized)
+          FittedBox(fit: BoxFit.cover, clipBehavior: Clip.hardEdge, child: SizedBox(width: c.value.size.width, height: c.value.size.height, child: VideoPlayer(c)))
+        else if (thumb != null)
+          Image.network(thumb, fit: BoxFit.cover, errorBuilder: (_, _, _) => const SizedBox()),
+        if (c != null && c.value.isInitialized && !c.value.isPlaying)
+          const Center(child: Icon(Icons.play_arrow_rounded, size: 80, color: Colors.white70, semanticLabel: 'En pausa')),
+        const IgnorePointer(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, stops: [0, 0.15, 0.6, 1], colors: [Color(0x66000000), Colors.transparent, Colors.transparent, Color(0xAA000000)]),
             ),
           ),
         ),
-        if (caption?.isNotEmpty ?? false)
-          Padding(padding: const EdgeInsets.only(top: 10), child: Text(caption!, maxLines: 2, overflow: TextOverflow.ellipsis)),
         if (widget.actions)
-          Padding(
-            padding: const EdgeInsets.only(top: 4),
-            child: Row(children: [
-              action(_liked ? Icons.favorite : Icons.favorite_border, '$_likes', api.user.value == null ? null : _toggleLike,
-                  color: _liked ? coral : ink, tooltip: _liked ? 'Quitar me gusta, $_likes' : 'Me gusta, $_likes'),
-              action(Icons.chat_bubble_outline, '$_comments', _openComments, tooltip: 'Comentarios, $_comments'),
-              const Spacer(),
-              action(Icons.flag_outlined, '', api.user.value == null ? null : () => showReportSheet(context, v['id'] as String), tooltip: 'Denunciar'),
+          Positioned(
+            right: 6,
+            bottom: 12,
+            child: Column(children: [
+              Semantics(
+                button: true,
+                label: 'Perfil de ${owner['username']}',
+                excludeSemantics: true,
+                child: GestureDetector(
+                  onTap: () => openProfile(context, owner['username'] as String),
+                  child: Container(
+                    padding: const EdgeInsets.all(2),
+                    decoration: const BoxDecoration(shape: BoxShape.circle, color: Colors.white),
+                    child: Avatar(user: owner, size: 46),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              rail(_liked ? Icons.favorite_rounded : Icons.favorite_border_rounded, compact(_likes), api.user.value == null ? null : _toggleLike,
+                  color: _liked ? coral : Colors.white, tooltip: _liked ? 'Quitar me gusta, $_likes' : 'Me gusta, $_likes'),
+              rail(Icons.mode_comment_rounded, compact(_comments), _openComments, tooltip: 'Comentarios, $_comments'),
+              rail(Icons.more_horiz_rounded, '', _more, tooltip: 'Más opciones'),
             ]),
           ),
+        Positioned(
+          left: 14,
+          right: widget.actions ? 84 : 14,
+          bottom: 16,
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            GestureDetector(
+              onTap: () => openProfile(context, owner['username'] as String),
+              child: Text('@${owner['username']}', style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w800, shadows: shadow)),
+            ),
+            if (caption?.isNotEmpty ?? false)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(caption!, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 15, height: 1.3, shadows: shadow)),
+              ),
+          ]),
+        ),
       ]),
     );
   }
 }
+
 
 /// Comentarios de un video. Devuelve el total al cerrar para actualizar el contador.
 class CommentsSheet extends StatefulWidget {
@@ -571,7 +649,13 @@ void openProfile(BuildContext context, String username) {
 }
 
 void openVideos(BuildContext context, List<Json> videos, int index) => Navigator.of(context).push(MaterialPageRoute(
-    builder: (_) => Scaffold(appBar: AppBar(), body: VideoFeed(initial: videos, initialIndex: index))));
+    builder: (c) => Scaffold(
+          backgroundColor: Colors.black,
+          body: Stack(children: [
+            Positioned.fill(child: VideoFeed(initial: videos, initialIndex: index)),
+            SafeArea(child: IconButton(tooltip: 'Volver', icon: const Icon(Icons.arrow_back_rounded, color: Colors.white, size: 28, shadows: [Shadow(blurRadius: 8)]), onPressed: () => Navigator.pop(c))),
+          ]),
+        )));
 
 /// Grilla de 3 columnas pegadas con el número de vistas.
 class VideoGrid extends StatelessWidget {
@@ -678,7 +762,7 @@ class _ExploreScreenState extends State<ExploreScreen> {
             textInputAction: TextInputAction.search,
             onSubmitted: (_) => _load(),
             decoration: InputDecoration(
-              hintText: 'Buscar personas, videos o #etiquetas',
+              hintText: 'Buscar personas, shorts o #etiquetas',
               prefixIcon: const Icon(Icons.search_rounded),
               isDense: true,
               fillColor: line,
@@ -848,7 +932,7 @@ class _ProfileScreenState extends State<ProfileScreen> with Busy {
                           )
                         : submit(p['followsMe'] == true ? 'Seguir también' : 'Seguir', _follow),
                   ),
-                if (_videos.isEmpty) const Padding(padding: EdgeInsets.all(32), child: Text('Sin videos publicados', textAlign: TextAlign.center)),
+                if (_videos.isEmpty) const Padding(padding: EdgeInsets.all(32), child: Text('Sin shorts publicados', textAlign: TextAlign.center)),
                 VideoGrid(videos: _videos),
               ]),
             ),
@@ -912,7 +996,7 @@ class ProfileHeader extends StatelessWidget {
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text('${p['displayName'] ?? p['username']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: display(18)),
               const SizedBox(height: 8),
-              Row(children: [stat(p['videos'], 'videos'), stat(p['followers'], 'seguidores'), stat(p['following'], 'seguidos')]),
+              Row(children: [stat(p['videos'], 'shorts'), stat(p['followers'], 'seguidores'), stat(p['following'], 'seguidos')]),
             ]),
           ),
         ]),
@@ -1120,7 +1204,7 @@ class _MyProfileScreenState extends State<MyProfileScreen> with Busy {
             ]),
           ),
           Row(children: [
-            for (final (i, icon, label) in [(0, Icons.grid_on_rounded, 'Publicados'), (1, Icons.hourglass_top_rounded, 'En revisión')])
+            for (final (i, icon, label) in [(0, Icons.grid_on_rounded, 'Shorts'), (1, Icons.hourglass_top_rounded, 'En revisión')])
               Expanded(
                 child: Semantics(
                   selected: _tab == i,
@@ -1147,10 +1231,10 @@ class _MyProfileScreenState extends State<MyProfileScreen> with Busy {
           ]),
           if (_tab == 0) ...[
             if (published.isEmpty)
-              _empty(Icons.slow_motion_video_rounded, 'Comparte tu primer video', 'Lo que publiques aparecerá aquí.', 'Crear', () => showCreateSheet(context)),
+              _empty(Icons.slow_motion_video_rounded, 'Comparte tu primer short', 'Lo que publiques aparecerá aquí.', 'Crear', () => showCreateSheet(context)),
             VideoGrid(videos: published, onLongPress: _videoOptions),
           ] else ...[
-            if (review.isEmpty) _empty(Icons.verified_outlined, 'Nada en revisión', 'Cuando subas un video, aquí verás si ya se aprobó.', null, null),
+            if (review.isEmpty) _empty(Icons.verified_outlined, 'Nada en revisión', 'Cuando subas un short, aquí verás si ya se aprobó.', null, null),
             for (final v in review)
               ListTile(
                 leading: ClipRRect(
@@ -1233,6 +1317,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ('Cómo usas LIVEZA', [
         (Icons.favorite_border_rounded, 'Notificaciones', null, () => push(const NotificationsScreen())),
         (Icons.stars_rounded, 'Amigos y súper amigos', 'Quienes se siguen mutuamente contigo', () => push(const FriendsScreen())),
+        (Icons.shopping_bag_outlined, 'Separados', 'Lo que separaste en un LIVE', () => push(const HoldsScreen(active: true))),
         (Icons.receipt_long_outlined, 'Mis compras', null, () => push(const MyOrdersScreen())),
         (Icons.block_rounded, 'Bloqueados y silenciados', null, () => push(const BlocksScreen())),
       ]),
