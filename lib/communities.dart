@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:video_player/video_player.dart';
 import 'api.dart';
@@ -138,7 +139,14 @@ class _CommunitiesScreenState extends State<CommunitiesScreen> with Busy {
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text('${c['name']}', style: const TextStyle(fontWeight: FontWeight.w700)),
-                  Text(mine ? 'Nivel ${c['level']} · ${c['memberCount']} miembros' : '${c['memberCount']} miembros · gratis', style: const TextStyle(color: muted, fontSize: 13)),
+                  Text(
+                    mine && c['active'] == false
+                        ? 'Membresía vencida · toca para renovar'
+                        : mine
+                            ? 'Nivel ${c['level']} · ${c['memberCount']} miembros'
+                            : '${c['memberCount']} miembros · ${priceLabel(c['price']).toLowerCase()}',
+                    style: TextStyle(color: mine && c['active'] == false ? danger : muted, fontSize: 13),
+                  ),
                 ]),
               ),
               const Icon(Icons.chevron_right, color: muted),
@@ -157,6 +165,7 @@ class CommunityForm extends StatefulWidget {
 class _CommunityFormState extends State<CommunityForm> with Busy {
   final _name = TextEditingController(), _desc = TextEditingController();
   XFile? _cover;
+  bool _paid = false;
 
   Future<void> _save() => run(() async {
         final nav = Navigator.of(context);
@@ -166,6 +175,8 @@ class _CommunityFormState extends State<CommunityForm> with Busy {
           if (_desc.text.trim().isNotEmpty) 'description': _desc.text.trim(),
           'coverPublicId': ?cover,
         }) as Json;
+        // De pago: se pide el precio y el Yape/Plin enseguida.
+        if (_paid) await nav.push(MaterialPageRoute(builder: (_) => MembershipScreen(community: c, startPaid: true)));
         nav.pop(c);
       });
 
@@ -183,8 +194,15 @@ class _CommunityFormState extends State<CommunityForm> with Busy {
               if (f != null) setState(() => _cover = f);
             },
           ),
+          const SizedBox(height: 16),
+          SegmentedButton<bool>(
+            segments: const [ButtonSegment(value: false, label: Text('Gratis')), ButtonSegment(value: true, label: Text('De pago mensual'))],
+            selected: {_paid},
+            onSelectionChanged: (s) => setState(() => _paid = s.first),
+          ),
           const SizedBox(height: 8),
-          const Text('Por ahora las comunidades son gratuitas.', style: TextStyle(color: muted, fontSize: 13)),
+          Text(_paid ? 'Luego eliges el precio y dónde te pagan (Yape o Plin).' : 'Cualquiera puede unirse. Puedes ponerle precio más adelante.',
+              style: const TextStyle(color: muted, fontSize: 13)),
           errorLine(context),
           const SizedBox(height: 20),
           submit('Crear comunidad', _name.text.trim().length < 3 ? null : _save),
@@ -216,6 +234,27 @@ class _CommunityScreenState extends State<CommunityScreen> with Busy {
         _version++;
       });
 
+  Future<void> _pay() async {
+    final c = await Navigator.of(context).push<Json>(MaterialPageRoute(builder: (_) => CommunityPayScreen(community: _c!)));
+    if (c != null && mounted) setState(() => _c = c);
+  }
+
+  Future<void> _menu(String action) async {
+    final nav = Navigator.of(context);
+    switch (action) {
+      case 'leave':
+        return _join(false);
+      case 'renew':
+        return _pay();
+      case 'membership':
+        final c = await nav.push<Json>(MaterialPageRoute(builder: (_) => MembershipScreen(community: _c!)));
+        if (c != null) _load();
+      case 'payments':
+        await nav.push(MaterialPageRoute(builder: (_) => CommunityPaymentsScreen(communityId: _c!['id'] as String)));
+        _load();
+    }
+  }
+
   Future<void> _join(bool on) => run(() async {
         await api.request(on ? 'POST' : 'DELETE', '/communities/${_c!['id']}/join');
         _c = await api.request('GET', '/communities/${widget.slug}') as Json;
@@ -228,6 +267,9 @@ class _CommunityScreenState extends State<CommunityScreen> with Busy {
     if (c == null) return Scaffold(appBar: AppBar(), body: Center(child: loading ? const CircularProgressIndicator() : errorLine(context)));
     final me = c['me'] as Json?;
     final staff = me != null && me['role'] != 'MEMBER';
+    final inside = me != null && me['active'] != false; // miembro con acceso vigente
+    final owner = me?['role'] == 'OWNER';
+    final pendingPayments = (me?['pendingPayments'] as int?) ?? 0;
     final id = c['id'] as String;
     return DefaultTabController(
       length: 4,
@@ -235,14 +277,26 @@ class _CommunityScreenState extends State<CommunityScreen> with Busy {
         appBar: AppBar(
           title: Text('${c['name']}'),
           actions: [
-            if (me != null && me['role'] != 'OWNER')
+            if (owner && pendingPayments > 0)
+              IconButton(
+                tooltip: 'Pagos por revisar, $pendingPayments',
+                icon: Badge(label: Text('$pendingPayments'), backgroundColor: coral, textColor: ink, child: const Icon(Icons.payments_outlined)),
+                onPressed: () => _menu('payments'),
+              ),
+            if (me != null)
               PopupMenuButton<String>(
                 tooltip: 'Más opciones',
-                onSelected: (_) => _join(false),
-                itemBuilder: (_) => const [PopupMenuItem(value: 'leave', child: Text('Salir de la comunidad'))],
+                onSelected: _menu,
+                itemBuilder: (_) => [
+                  if (owner) PopupMenuItem(value: 'membership', child: Text('Precio y membresía · ${priceLabel(c['price'])}')),
+                  if (owner && c['price'] != null) PopupMenuItem(value: 'payments', child: Text('Pagos por revisar ($pendingPayments)')),
+                  if (!owner && c['price'] != null && me['paidUntil'] != null)
+                    PopupMenuItem(value: 'renew', child: Text('Renovar membresía · vence el ${_day(me['paidUntil'] as String)}')),
+                  if (!owner) const PopupMenuItem(value: 'leave', child: Text('Salir de la comunidad')),
+                ],
               ),
           ],
-          bottom: me == null
+          bottom: !inside
               ? null
               : const TabBar(
                   isScrollable: true,
@@ -253,7 +307,7 @@ class _CommunityScreenState extends State<CommunityScreen> with Busy {
                   tabs: [Tab(text: 'Comunidad'), Tab(text: 'Clases'), Tab(text: 'Calendario'), Tab(text: 'Ranking')],
                 ),
         ),
-        floatingActionButton: me == null
+        floatingActionButton: !inside
             ? null
             : FloatingActionButton.extended(
                 backgroundColor: ink,
@@ -265,7 +319,7 @@ class _CommunityScreenState extends State<CommunityScreen> with Busy {
                   if (ok == true) setState(() => _version++);
                 },
               ),
-        body: me == null
+        body: !inside
             ? ListView(padding: const EdgeInsets.all(20), children: [
                 c['coverUrl'] != null
                     ? ClipRRect(borderRadius: card, child: AspectRatio(aspectRatio: 2, child: Image.network(c['coverUrl'] as String, fit: BoxFit.cover)))
@@ -273,13 +327,24 @@ class _CommunityScreenState extends State<CommunityScreen> with Busy {
                 const SizedBox(height: 16),
                 Text('${c['name']}', style: display(26)),
                 const SizedBox(height: 6),
-                Text('${c['memberCount']} miembros · ${c['courses']} clases · gratis', style: const TextStyle(color: muted)),
+                Text('${c['memberCount']} miembros · ${c['courses']} clases · ${priceLabel(c['price']).toLowerCase()}', style: const TextStyle(color: muted)),
                 if (c['description'] != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text('${c['description']}')),
                 const SizedBox(height: 12),
                 Row(children: [Avatar(user: c['owner'] as Json, size: 32), const SizedBox(width: 8), Text('Creada por @${(c['owner'] as Json)['username']}', style: const TextStyle(color: muted))]),
                 errorLine(context),
                 const SizedBox(height: 24),
-                submit('Unirme gratis', () => _join(true)),
+                if (me != null && !inside)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: Text('Tu membresía venció${me['paidUntil'] == null ? '' : ' el ${_day(me['paidUntil'] as String)}'}. Renueva para volver a entrar.',
+                        style: const TextStyle(color: danger, fontWeight: FontWeight.w600)),
+                  ),
+                if (c['price'] == null)
+                  submit('Unirme gratis', () => _join(true))
+                else if (c['pendingPayment'] != null)
+                  const _Info('Enviaste tu pago. El dueño lo está revisando y te avisaremos al aprobarlo.')
+                else
+                  submit(me == null ? 'Unirme por ${priceLabel(c['price'])}' : 'Renovar por ${priceLabel(c['price'])}', _pay),
               ])
             : TabBarView(key: ValueKey(_version), children: [
                 _PostsTab(communityId: id, me: me),
@@ -935,4 +1000,266 @@ class _RankingTabState extends State<_RankingTab> with Busy {
             trailing: Text('${r['points']} pts', style: const TextStyle(fontWeight: FontWeight.w700)),
           ),
       ]);
+}
+
+// ======================= Membresía de pago =======================
+
+String priceLabel(Object? price) => price == null ? 'Gratis' : '${soles(price)}/mes';
+
+String _day(String iso) {
+  final d = DateTime.parse(iso).toLocal();
+  return '${d.day} ${_months[d.month - 1]}';
+}
+
+/// Precio y medios de pago (solo el dueño). Sin precio = gratis.
+class MembershipScreen extends StatefulWidget {
+  const MembershipScreen({super.key, required this.community, this.startPaid = false});
+  final Json community;
+  final bool startPaid;
+  @override
+  State<MembershipScreen> createState() => _MembershipScreenState();
+}
+
+class _MembershipScreenState extends State<MembershipScreen> with Busy {
+  late bool _paid = widget.startPaid || widget.community['price'] != null;
+  late final _price = TextEditingController(text: widget.community['price'] == null ? '' : '${num.parse('${widget.community['price']}')}');
+  late final _yape = TextEditingController(text: (widget.community['yapeNumber'] as String?) ?? '');
+  late final _plin = TextEditingController(text: (widget.community['plinNumber'] as String?) ?? '');
+
+  bool get _valid => !_paid || ((num.tryParse(_price.text.replaceAll(',', '.')) ?? 0) >= 1 && (_yape.text.trim().isNotEmpty || _plin.text.trim().isNotEmpty));
+
+  Future<void> _save() => run(() async {
+        final nav = Navigator.of(context);
+        final c = await api.request('PUT', '/communities/${widget.community['id']}/membership', body: {
+          'price': _paid ? num.parse(_price.text.replaceAll(',', '.')) : null,
+          'yapeNumber': _yape.text.trim().isEmpty ? null : _yape.text.trim(),
+          'plinNumber': _plin.text.trim().isEmpty ? null : _plin.text.trim(),
+        }) as Json;
+        nav.pop(c);
+      });
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('Precio y membresía')),
+        body: ListView(padding: const EdgeInsets.all(20), children: [
+          SegmentedButton<bool>(
+            segments: const [ButtonSegment(value: false, label: Text('Gratis')), ButtonSegment(value: true, label: Text('De pago mensual'))],
+            selected: {_paid},
+            onSelectionChanged: (s) => setState(() => _paid = s.first),
+          ),
+          const SizedBox(height: 16),
+          if (_paid) ...[
+            TextField(
+              controller: _price,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              onChanged: (_) => setState(() {}),
+              decoration: const InputDecoration(labelText: 'Precio al mes', prefixText: 'S/ '),
+            ),
+            const SizedBox(height: 12),
+            TextField(controller: _yape, keyboardType: TextInputType.phone, onChanged: (_) => setState(() {}), decoration: const InputDecoration(labelText: 'Tu número de Yape')),
+            const SizedBox(height: 12),
+            TextField(controller: _plin, keyboardType: TextInputType.phone, onChanged: (_) => setState(() {}), decoration: const InputDecoration(labelText: 'Tu número de Plin (opcional)')),
+            const SizedBox(height: 12),
+            _Info(
+              'Cada miembro te paga directo a tu Yape o Plin y sube su comprobante. Tú lo apruebas y tiene 30 días de acceso; '
+              'cuando vence, renueva. Quienes ya eran miembros siguen entrando sin pagar.',
+            ),
+          ] else
+            _Info('Cualquiera puede unirse con un toque.'),
+          errorLine(context),
+          const SizedBox(height: 20),
+          submit('Guardar', _valid ? _save : null),
+        ]),
+      );
+}
+
+class _Info extends StatelessWidget {
+  const _Info(this.text);
+  final String text;
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(color: line, borderRadius: BorderRadius.circular(12)),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Icon(Icons.info_outline_rounded, size: 18, color: muted),
+          const SizedBox(width: 8),
+          Expanded(child: Text(text, style: const TextStyle(fontSize: 13, color: muted, height: 1.35))),
+        ]),
+      );
+}
+
+/// Pagar la membresía: Yape/Plin al dueño + comprobante.
+class CommunityPayScreen extends StatefulWidget {
+  const CommunityPayScreen({super.key, required this.community});
+  final Json community;
+  @override
+  State<CommunityPayScreen> createState() => _CommunityPayScreenState();
+}
+
+class _CommunityPayScreenState extends State<CommunityPayScreen> with Busy {
+  late String _method = widget.community['yapeNumber'] != null ? 'YAPE' : 'PLIN';
+  final _code = TextEditingController();
+  XFile? _receipt;
+
+  Future<void> _send() => run(() async {
+        final nav = Navigator.of(context);
+        final id = await api.uploadMedia('receipt', _receipt!.path);
+        final c = await api.request('POST', '/communities/${widget.community['id']}/payments', body: {
+          'method': _method,
+          'receiptPublicId': id,
+          if (_code.text.trim().isNotEmpty) 'operationCode': _code.text.trim(),
+        }) as Json;
+        nav.pop(c);
+      });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.community;
+    final number = (_method == 'YAPE' ? c['yapeNumber'] : c['plinNumber']) as String?;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Unirme')),
+      body: ListView(padding: const EdgeInsets.all(20), children: [
+        Text('${c['name']}', style: display(22)),
+        const SizedBox(height: 4),
+        Text('${priceLabel(c['price'])} · 30 días de acceso', style: const TextStyle(color: muted)),
+        const SizedBox(height: 20),
+        SegmentedButton<String>(
+          segments: [
+            if (c['yapeNumber'] != null) const ButtonSegment(value: 'YAPE', label: Text('Yape')),
+            if (c['plinNumber'] != null) const ButtonSegment(value: 'PLIN', label: Text('Plin')),
+          ],
+          selected: {_method},
+          onSelectionChanged: (s) => setState(() => _method = s.first),
+        ),
+        const SizedBox(height: 16),
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(color: Colors.white, borderRadius: card, border: Border.all(color: line)),
+          child: Column(children: [
+            Text('1. Paga ${soles(c['price'])} por ${_method == 'YAPE' ? 'Yape' : 'Plin'} a', style: const TextStyle(color: muted)),
+            const SizedBox(height: 6),
+            Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+              SelectableText(number ?? '', style: display(24)),
+              IconButton(
+                tooltip: 'Copiar número',
+                icon: const Icon(Icons.copy_rounded, size: 20),
+                onPressed: () {
+                  Clipboard.setData(ClipboardData(text: number ?? ''));
+                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Número copiado')));
+                },
+              ),
+            ]),
+            Text('a nombre de @${(c['owner'] as Json)['username']}', style: const TextStyle(color: muted, fontSize: 13)),
+          ]),
+        ),
+        const SizedBox(height: 16),
+        const Text('2. Sube la captura del pago', style: TextStyle(fontWeight: FontWeight.w700)),
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
+          icon: Icon(_receipt == null ? Icons.add_photo_alternate_outlined : Icons.check_circle_rounded, color: _receipt == null ? null : green),
+          label: Text(_receipt == null ? 'Elegir captura' : 'Captura lista · cambiar'),
+          onPressed: () async {
+            final f = await ImagePicker().pickImage(source: ImageSource.gallery, maxWidth: 1600, imageQuality: 85);
+            if (f != null) setState(() => _receipt = f);
+          },
+        ),
+        TextField(controller: _code, decoration: const InputDecoration(labelText: 'Código de operación (opcional)')),
+        const SizedBox(height: 12),
+        _Info('El dueño revisa tu pago y te avisamos al aprobarlo. Ahí entras a la comunidad por 30 días.'),
+        errorLine(context),
+        const SizedBox(height: 20),
+        submit('Enviar pago', _receipt == null ? null : _send),
+      ]),
+    );
+  }
+}
+
+/// Pagos por revisar (dueño): ver la captura y aprobar o rechazar.
+class CommunityPaymentsScreen extends StatefulWidget {
+  const CommunityPaymentsScreen({super.key, required this.communityId});
+  final String communityId;
+  @override
+  State<CommunityPaymentsScreen> createState() => _CommunityPaymentsScreenState();
+}
+
+class _CommunityPaymentsScreenState extends State<CommunityPaymentsScreen> with Busy {
+  List<Json> _items = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() => run(() async {
+        _items = ((await api.request('GET', '/communities/${widget.communityId}/payments')) as List).cast<Json>();
+      });
+
+  Future<void> _review(Json p, bool approve) async {
+    String? reason;
+    if (!approve) {
+      final ctrl = TextEditingController();
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: const Text('Rechazar pago'),
+          content: TextField(controller: ctrl, maxLength: 300, decoration: const InputDecoration(labelText: 'Motivo (lo verá la persona)')),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancelar')),
+            TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Rechazar')),
+          ],
+        ),
+      );
+      if (ok != true) return;
+      reason = ctrl.text.trim().isEmpty ? null : ctrl.text.trim();
+    }
+    await run(() async {
+      await api.request('POST', '/community-payments/${p['id']}/review', body: {'approve': approve, 'reason': ?reason});
+      _items = ((await api.request('GET', '/communities/${widget.communityId}/payments')) as List).cast<Json>();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('Pagos por revisar')),
+        body: RefreshIndicator(
+          onRefresh: _load,
+          child: ListView(padding: const EdgeInsets.all(16), children: [
+            if (loading) const LinearProgressIndicator(),
+            errorLine(context),
+            if (!loading && _items.isEmpty) const Padding(padding: EdgeInsets.all(32), child: Text('No hay pagos por revisar', textAlign: TextAlign.center, style: TextStyle(color: muted))),
+            for (final p in _items)
+              Card(
+                margin: const EdgeInsets.only(bottom: 12),
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    Row(children: [
+                      Avatar(user: p['user'] as Json, size: 36),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text('@${(p['user'] as Json)['username']} · ${soles(p['amount'])} por ${p['method'] == 'YAPE' ? 'Yape' : 'Plin'}',
+                            style: const TextStyle(fontWeight: FontWeight.w700)),
+                      ),
+                    ]),
+                    if (p['providerRef'] != null)
+                      Padding(padding: const EdgeInsets.only(top: 6), child: Text('Operación: ${'${p['providerRef']}'.split(':').last}', style: const TextStyle(color: muted))),
+                    if (p['evidenceUrl'] != null)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                        child: ClipRRect(borderRadius: BorderRadius.circular(12), child: Image.network(p['evidenceUrl'] as String, height: 260, fit: BoxFit.contain)),
+                      ),
+                    const Text('Revisa en tu Yape o Plin que el pago te llegó antes de aprobar.', style: TextStyle(color: muted, fontSize: 12)),
+                    const SizedBox(height: 8),
+                    Row(children: [
+                      Expanded(child: OutlinedButton(onPressed: loading ? null : () => _review(p, false), child: const Text('Rechazar'))),
+                      const SizedBox(width: 8),
+                      Expanded(child: FilledButton(onPressed: loading ? null : () => _review(p, true), child: const Text('Aprobar'))),
+                    ]),
+                  ]),
+                ),
+              ),
+          ]),
+        ),
+      );
 }

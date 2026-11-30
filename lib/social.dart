@@ -1605,6 +1605,12 @@ class _NotificationsScreenState extends State<NotificationsScreen> with Busy {
           _ => 'Empezó un LIVE: ${p['title'] ?? ''}',
         },
       'ORDER_UPDATED' => orderNotice('${p['status']}'),
+      'SYSTEM' => switch (p['kind']) {
+          'COMMUNITY_PAYMENT_PENDING' => 'Tienes un pago de membresía por revisar en tu comunidad',
+          'COMMUNITY_PAYMENT_APPROVED' => 'Aprobaron tu pago: ya tienes acceso a la comunidad por 30 días',
+          'COMMUNITY_PAYMENT_REJECTED' => 'Rechazaron tu pago de membresía${p['reason'] == null ? '' : ': ${p['reason']}'}',
+          _ => 'Notificación',
+        },
       'MODERATION' when p['decision'] == 'APPROVED' =>
         p['limited'] == true ? 'Tu video se publicó con alcance limitado (solo perfil y seguidores)' : 'Tu video fue aprobado y ya está publicado',
       'MODERATION' => 'Tu video fue retirado: ${p['note'] ?? ''}${p['suspended'] == true ? '. Tu cuenta fue suspendida.' : ''}',
