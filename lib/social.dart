@@ -771,6 +771,13 @@ class _ProfileScreenState extends State<ProfileScreen> with Busy {
       });
 
   Future<void> _block(String? kind) async {
+    if (kind == 'CLOSE') {
+      final on = _p!['isCloseFriend'] != true;
+      return run(() async {
+        await api.request(on ? 'PUT' : 'DELETE', '/users/me/close-friends/${_p!['id']}');
+        await _load();
+      });
+    }
     final name = '@${_p!['username']}';
     if (kind != null) {
       final ok = await showDialog<bool>(
@@ -805,9 +812,13 @@ class _ProfileScreenState extends State<ProfileScreen> with Busy {
           PopupMenuButton<String?>(
             tooltip: 'Más opciones',
             onSelected: _block,
-            itemBuilder: (_) => p['blockedAs'] == null
-                ? const [PopupMenuItem(value: 'MUTE', child: Text('Silenciar')), PopupMenuItem(value: 'BLOCK', child: Text('Bloquear'))]
-                : [PopupMenuItem(value: null, child: Text(p['blockedAs'] == 'BLOCK' ? 'Desbloquear' : 'Dejar de silenciar'))],
+            itemBuilder: (_) => [
+              if (p['isFriend'] == true)
+                PopupMenuItem(value: 'CLOSE', child: Text(p['isCloseFriend'] == true ? 'Quitar de mejores amigos' : 'Agregar a mejores amigos')),
+              ...p['blockedAs'] == null
+                  ? const [PopupMenuItem(value: 'MUTE', child: Text('Silenciar')), PopupMenuItem(value: 'BLOCK', child: Text('Bloquear'))]
+                  : [PopupMenuItem(value: null, child: Text(p['blockedAs'] == 'BLOCK' ? 'Desbloquear' : 'Dejar de silenciar'))],
+            ],
           ),
       ]),
       body: p == null
@@ -816,13 +827,26 @@ class _ProfileScreenState extends State<ProfileScreen> with Busy {
               onRefresh: _load,
               child: ListView(children: [
                 ProfileHeader(profile: p),
+                if (p['followsMe'] == true || p['isCloseFriend'] == true)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+                    child: Wrap(spacing: 8, children: [
+                      if (p['followsMe'] == true && p['isFriend'] != true) const _Tag(icon: Icons.person_add_alt_1_rounded, label: 'Te sigue'),
+                      if (p['isFriend'] == true) const _Tag(icon: Icons.people_alt_rounded, label: 'Se siguen mutuamente'),
+                      if (p['isCloseFriend'] == true) const _Tag(icon: Icons.star_rounded, label: 'Mejores amigos', color: green),
+                    ]),
+                  ),
                 errorLine(context),
                 if (api.user.value != null && p['blockedAs'] != 'BLOCK')
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
                     child: p['isFollowing'] == true
-                        ? OutlinedButton(onPressed: loading ? null : _follow, child: const Text('Siguiendo'))
-                        : submit('Seguir', _follow),
+                        ? OutlinedButton.icon(
+                            onPressed: loading ? null : _follow,
+                            icon: Icon(p['isFriend'] == true ? Icons.people_alt_rounded : Icons.check_rounded, size: 20),
+                            label: Text(p['isFriend'] == true ? 'Amigos' : 'Siguiendo'),
+                          )
+                        : submit(p['followsMe'] == true ? 'Seguir también' : 'Seguir', _follow),
                   ),
                 if (_videos.isEmpty) const Padding(padding: EdgeInsets.all(32), child: Text('Sin videos publicados', textAlign: TextAlign.center)),
                 VideoGrid(videos: _videos),
@@ -1208,6 +1232,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ]),
       ('Cómo usas LIVEZA', [
         (Icons.favorite_border_rounded, 'Notificaciones', null, () => push(const NotificationsScreen())),
+        (Icons.stars_rounded, 'Amigos y mejores amigos', 'Quienes se siguen mutuamente contigo', () => push(const FriendsScreen())),
         (Icons.receipt_long_outlined, 'Mis compras', null, () => push(const MyOrdersScreen())),
         (Icons.block_rounded, 'Bloqueados y silenciados', null, () => push(const BlocksScreen())),
       ]),
@@ -1260,6 +1285,113 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
         const SizedBox(height: 24),
       ]),
+    );
+  }
+}
+
+class _Tag extends StatelessWidget {
+  const _Tag({required this.icon, required this.label, this.color = ink});
+  final IconData icon;
+  final String label;
+  final Color color;
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(color: color == ink ? line : greenBg, borderRadius: BorderRadius.circular(999)),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(icon, size: 16, color: color),
+          const SizedBox(width: 5),
+          Text(label, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: color)),
+        ]),
+      );
+}
+
+/// Amigos (se siguen mutuamente). La estrella los pone o quita de mis mejores amigos; no se les avisa.
+class FriendsScreen extends StatefulWidget {
+  const FriendsScreen({super.key});
+  @override
+  State<FriendsScreen> createState() => _FriendsScreenState();
+}
+
+class _FriendsScreenState extends State<FriendsScreen> with Busy {
+  List<Json>? _friends;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() => run(() async {
+        final r = await api.request('GET', '/users/me/friends') as List;
+        if (mounted) setState(() => _friends = r.cast<Json>());
+      });
+
+  Future<void> _toggle(Json f) async {
+    final on = f['isCloseFriend'] != true;
+    setState(() => f['isCloseFriend'] = on); // se ve al instante; si falla se revierte
+    try {
+      await api.request(on ? 'PUT' : 'DELETE', '/users/me/close-friends/${f['id']}');
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => f['isCloseFriend'] = !on);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorText(e))));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final list = _friends;
+    final close = list?.where((f) => f['isCloseFriend'] == true).length ?? 0;
+    return Scaffold(
+      appBar: AppBar(centerTitle: true, title: const Text('Amigos')),
+      body: RefreshIndicator(
+        onRefresh: _load,
+        child: ListView(children: [
+          Container(
+            margin: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(color: greenBg, borderRadius: BorderRadius.circular(16)),
+            child: Row(children: [
+              const CloseFriendsBadge(size: 40),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  'Mejores amigos: ${close == 1 ? '1 persona' : '$close personas'}. Toca la estrella para elegirlos. Podrás hacer LIVEs solo para ellos y nadie se entera de quién está en tu lista.',
+                  style: const TextStyle(fontSize: 14, height: 1.35),
+                ),
+              ),
+            ]),
+          ),
+          if (list == null && loading) const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator())),
+          Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: errorLine(context)),
+          if (list != null && list.isEmpty)
+            const Padding(
+              padding: EdgeInsets.fromLTRB(32, 32, 32, 0),
+              child: Column(children: [
+                Icon(Icons.people_alt_outlined, size: 56, color: muted),
+                SizedBox(height: 10),
+                Text('Aún no tienes amigos', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+                SizedBox(height: 4),
+                Text('Cuando tú y otra persona se sigan mutuamente, aparecerá aquí.', textAlign: TextAlign.center, style: TextStyle(color: muted)),
+              ]),
+            ),
+          for (final f in list ?? const <Json>[])
+            ListTile(
+              leading: Avatar(user: f, size: 48),
+              title: Text('${f['displayName']}', style: const TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: Text('@${f['username']}'),
+              onTap: () => openProfile(context, f['username'] as String),
+              trailing: IconButton(
+                tooltip: f['isCloseFriend'] == true ? 'Quitar de mejores amigos' : 'Agregar a mejores amigos',
+                isSelected: f['isCloseFriend'] == true,
+                onPressed: () => _toggle(f),
+                icon: const Icon(Icons.star_outline_rounded, size: 30, color: muted),
+                selectedIcon: const Icon(Icons.stars_rounded, size: 32, color: green),
+              ),
+            ),
+        ]),
+      ),
     );
   }
 }
@@ -1339,7 +1471,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> with Busy {
     return switch (n['type']) {
       'NEW_FOLLOWER' => '@${p['username']} empezó a seguirte',
       'COMMENT' => '@${p['username']} comentó tu video',
-      'LIVE_STARTED' => 'Empezó un LIVE: ${p['title'] ?? ''}',
+      'LIVE_STARTED' => p['closeFriends'] == true ? 'Empezó un LIVE para mejores amigos: ${p['title'] ?? ''}' : 'Empezó un LIVE: ${p['title'] ?? ''}',
       'ORDER_UPDATED' => orderNotice('${p['status']}'),
       'MODERATION' when p['decision'] == 'APPROVED' =>
         p['limited'] == true ? 'Tu video se publicó con alcance limitado (solo perfil y seguidores)' : 'Tu video fue aprobado y ya está publicado',

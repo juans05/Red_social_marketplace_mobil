@@ -107,6 +107,19 @@ ThemeData buildTheme(Brightness _) {
   );
 }
 
+/// Estrella verde de "mejores amigos".
+class CloseFriendsBadge extends StatelessWidget {
+  const CloseFriendsBadge({super.key, this.size = 20});
+  final double size;
+  @override
+  Widget build(BuildContext context) => Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(color: green, shape: BoxShape.circle, border: Border.all(color: cream, width: 2)),
+        child: Icon(Icons.star_rounded, color: Colors.white, size: size * 0.62),
+      );
+}
+
 /// Etiqueta "EN VIVO" coral con texto tinta (contraste AA).
 class LiveBadge extends StatelessWidget {
   const LiveBadge({super.key, this.small = false});
