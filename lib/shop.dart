@@ -730,7 +730,7 @@ class _SellerScreenState extends State<SellerScreen> with Busy {
                     OutlinedButton.icon(
                       icon: const Icon(Icons.sensors),
                       label: const Text('Vender en vivo'),
-                      onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const GoLiveScreen(commerce: true))),
+                      onPressed: () => Navigator.of(context).push(MaterialPageRoute(fullscreenDialog: true, builder: (_) => const CreateScreen(commerce: true))),
                     ),
                     const SizedBox(height: 20),
                     Row(children: [

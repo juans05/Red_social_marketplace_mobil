@@ -131,7 +131,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 tooltip: 'Crear',
                 style: IconButton.styleFrom(backgroundColor: coral, foregroundColor: ink),
                 icon: const Icon(Icons.add_rounded, size: 26),
-                onPressed: () => showCreateSheet(context),
+                onPressed: () => Navigator.of(context).push(MaterialPageRoute(fullscreenDialog: true, builder: (_) => const CreateScreen())),
               ),
             ),
           ],
@@ -146,47 +146,10 @@ class _HomeScreenState extends State<HomeScreen> {
       );
 }
 
-/// Opciones de "Crear": subir un video, hacer un LIVE o publicar en una comunidad.
-Future<void> showCreateSheet(BuildContext context) => showModalBottomSheet<void>(
-      context: context,
-      builder: (c) => SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Padding(padding: const EdgeInsets.fromLTRB(20, 0, 20, 8), child: Align(alignment: Alignment.centerLeft, child: Text('Crear', style: display(22)))),
-          ListTile(
-            leading: const Icon(Icons.video_library_outlined),
-            title: const Text('Subir un video'),
-            subtitle: const Text('Comparte lo que haces. No tienes que vender nada'),
-            onTap: () {
-              Navigator.pop(c);
-              publishVideoFlow(context);
-            },
-          ),
-          ListTile(
-            leading: const Icon(Icons.sensors),
-            title: const Text('Hacer un LIVE'),
-            subtitle: const Text('Conversa en vivo o vende con tu tienda'),
-            onTap: () {
-              Navigator.pop(c);
-              Navigator.of(context).push(MaterialPageRoute(builder: (_) => const GoLiveScreen()));
-            },
-          ),
-          ListTile(
-            leading: const Icon(Icons.forum_outlined),
-            title: const Text('Publicar en una comunidad'),
-            onTap: () {
-              Navigator.pop(c);
-              Navigator.of(context).push(MaterialPageRoute(builder: (_) => const CommunitiesScreen(pickToPost: true)));
-            },
-          ),
-          const SizedBox(height: 12),
-        ]),
-      ),
-    );
-
 /// Elegir video, describirlo, declarar derechos y enviarlo a revisión.
-Future<void> publishVideoFlow(BuildContext context) async {
+Future<void> publishVideoFlow(BuildContext context, {ImageSource source = ImageSource.gallery}) async {
   final messenger = ScaffoldMessenger.of(context);
-  final video = await ImagePicker().pickVideo(source: ImageSource.gallery, maxDuration: const Duration(minutes: 3));
+  final video = await ImagePicker().pickVideo(source: source, maxDuration: const Duration(minutes: 3));
   if (video == null || !context.mounted) return;
   final caption = await showDialog<String>(context: context, builder: (_) => const CaptionDialog());
   if (caption == null) return;
@@ -985,7 +948,7 @@ class _MyProfileScreenState extends State<MyProfileScreen> with Busy {
                 child: OutlinedButton.icon(
                   icon: const Icon(Icons.sensors, size: 20),
                   label: const Text('Hacer LIVE'),
-                  onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const GoLiveScreen())),
+                  onPressed: () => Navigator.of(context).push(MaterialPageRoute(fullscreenDialog: true, builder: (_) => const CreateScreen())),
                 ),
               ),
             ]),

@@ -2,11 +2,14 @@ import 'dart:async';
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:livekit_client/livekit_client.dart' as lk;
 import 'package:socket_io_client/socket_io_client.dart' as io;
 import 'api.dart';
+import 'communities.dart';
 import 'main.dart' show Busy;
 import 'shop.dart';
+import 'social.dart' show publishVideoFlow, BlocksScreen;
 import 'theme.dart';
 
 typedef Json = Map<String, dynamic>;
@@ -191,14 +194,14 @@ mixin LiveRoom<T extends StatefulWidget> on State<T> {
   }
 
   /// Conecta el video de LiveKit. Sin claves configuradas el LIVE sigue (chat, productos), solo sin imagen.
-  Future<void> connectVideo({bool publish = false}) async {
+  Future<void> connectVideo({bool publish = false, lk.CameraPosition camera = lk.CameraPosition.front}) async {
     try {
       final t = await api.request('POST', '/lives/$liveId/token') as Json;
       final r = room = lk.Room(roomOptions: const lk.RoomOptions(adaptiveStream: true, dynacast: true));
       r.addListener(_onRoom);
       await r.connect(t['url'] as String, t['token'] as String);
       if (publish) {
-        await r.localParticipant?.setCameraEnabled(true);
+        await r.localParticipant?.setCameraEnabled(true, cameraCaptureOptions: lk.CameraCaptureOptions(cameraPosition: camera));
         await r.localParticipant?.setMicrophoneEnabled(true);
       }
       _onRoom();
@@ -609,32 +612,93 @@ class CatalogSheet extends StatelessWidget {
       );
 }
 
-// ======================= Hacer un LIVE =======================
+// ======================= Crear: estudio de cámara =======================
 
-class GoLiveScreen extends StatefulWidget {
-  const GoLiveScreen({super.key, this.commerce = false});
+enum CreateMode { video, live }
+
+/// Estudio a pantalla completa: vista previa de la cámara, herramientas con ícono y pestañas VIDEO · LIVE · COMUNIDAD.
+class CreateScreen extends StatefulWidget {
+  const CreateScreen({super.key, this.mode = CreateMode.live, this.commerce = false});
+  final CreateMode mode;
   final bool commerce;
   @override
-  State<GoLiveScreen> createState() => _GoLiveScreenState();
+  State<CreateScreen> createState() => _CreateScreenState();
 }
 
-class _GoLiveScreenState extends State<GoLiveScreen> with Busy {
+class _CreateScreenState extends State<CreateScreen> with Busy {
   final _title = TextEditingController();
+  final _description = TextEditingController();
+  late CreateMode _mode = widget.mode;
   late bool _commerce = widget.commerce;
   int? _credits;
+  lk.LocalVideoTrack? _cam;
+  var _pos = lk.CameraPosition.front;
+  bool _noCamera = false;
 
   @override
   void initState() {
     super.initState();
+    _startCamera();
     api.request('GET', '/credits/me').then((r) {
       if (mounted) setState(() => _credits = (r as Json)['balanceSeconds'] as int?);
     }).catchError((_) {});
   }
 
+  @override
+  void dispose() {
+    _stopCamera();
+    _title.dispose();
+    _description.dispose();
+    super.dispose();
+  }
+
+  Future<void> _startCamera() async {
+    try {
+      final t = await lk.LocalVideoTrack.createCameraTrack(lk.CameraCaptureOptions(cameraPosition: _pos));
+      await t.start();
+      if (!mounted) {
+        await t.dispose();
+        return;
+      }
+      setState(() {
+        _cam = t;
+        _noCamera = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _noCamera = true);
+    }
+  }
+
+  // La cámara se libera antes de grabar con la del sistema o de transmitir.
+  Future<void> _stopCamera() async {
+    final t = _cam;
+    _cam = null;
+    await t?.stop();
+    await t?.dispose();
+  }
+
+  Future<void> _flip() async {
+    _pos = _pos.switched();
+    await _cam?.setCameraPosition(_pos).catchError((_) {});
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _video(ImageSource source) async {
+    if (source == ImageSource.camera) await _stopCamera();
+    if (!mounted) return;
+    setState(() {});
+    await publishVideoFlow(context, source: source);
+    if (mounted && _cam == null) _startCamera();
+  }
+
   // Se crea, se pide el token y recién entonces se inicia: si el video no está disponible no se gastan minutos.
   Future<void> _go() => run(() async {
         final nav = Navigator.of(context);
-        final l = await api.request('POST', '/lives', body: {'title': _title.text.trim(), 'mode': _commerce ? 'COMMERCE' : 'SOCIAL'}) as Json;
+        final l = await api.request('POST', '/lives', body: {
+          'title': _title.text.trim(),
+          'mode': _commerce ? 'COMMERCE' : 'SOCIAL',
+          if (_description.text.trim().isNotEmpty) 'description': _description.text.trim(),
+        }) as Json;
         try {
           await api.request('POST', '/lives/${l['id']}/token');
         } catch (e) {
@@ -642,48 +706,325 @@ class _GoLiveScreenState extends State<GoLiveScreen> with Busy {
           rethrow;
         }
         await api.request('POST', '/lives/${l['id']}/start');
-        nav.pushReplacement(MaterialPageRoute(fullscreenDialog: true, builder: (_) => BroadcastScreen(liveId: l['id'] as String)));
+        await _stopCamera();
+        nav.pushReplacement(MaterialPageRoute(fullscreenDialog: true, builder: (_) => BroadcastScreen(liveId: l['id'] as String, camera: _pos)));
       });
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Hacer un LIVE')),
-        body: ListView(padding: const EdgeInsets.all(20), children: [
-          TextField(controller: _title, maxLength: 80, onChanged: (_) => setState(() {}), decoration: const InputDecoration(labelText: 'Título', hintText: 'Ej. Feria de chompas de alpaca')),
-          const SizedBox(height: 8),
-          _mode(false, Icons.forum_outlined, 'Social', 'Conversa con tu gente. Gratis y sin vender.'),
-          const SizedBox(height: 10),
-          _mode(true, Icons.storefront_outlined, 'Venta', 'Muestra productos de tu tienda, lanza ofertas y trivias.'),
-          if (_commerce)
+  Widget build(BuildContext context) {
+    final cam = _cam;
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: Stack(fit: StackFit.expand, children: [
+        if (cam != null)
+          lk.VideoTrackRenderer(cam, fit: lk.VideoViewFit.cover)
+        else
+          DecoratedBox(
+            decoration: const BoxDecoration(gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFF3A2A24), ink])),
+            child: Align(
+              alignment: const Alignment(0, -0.35),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Icon(_noCamera ? Icons.no_photography_outlined : Icons.photo_camera_outlined, color: Colors.white38, size: 48),
+                const SizedBox(height: 8),
+                Text(_noCamera ? 'No pudimos abrir la cámara.\nRevisa el permiso en los ajustes del teléfono.' : 'Abriendo cámara…',
+                    textAlign: TextAlign.center, style: const TextStyle(color: Colors.white60)),
+              ]),
+            ),
+          ),
+        const DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              stops: [0, 0.18, 0.5, 1],
+              colors: [Color(0x99000000), Colors.transparent, Colors.transparent, Color(0xCC000000)],
+            ),
+          ),
+        ),
+        SafeArea(
+          bottom: false,
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Padding(
-              padding: const EdgeInsets.only(top: 10),
-              child: Text(
-                _credits == null ? 'Necesitas una tienda aprobada y minutos de LIVE.' : 'Tienes ${(_credits! / 60).floor()} minutos de LIVE de venta.',
-                style: const TextStyle(color: muted, fontSize: 13),
+              padding: const EdgeInsets.fromLTRB(4, 4, 12, 0),
+              child: Row(children: [
+                IconButton(tooltip: 'Cerrar', icon: const Icon(Icons.close_rounded, color: Colors.white, size: 30), onPressed: () => Navigator.pop(context)),
+                const Spacer(),
+                if (_mode == CreateMode.live && _commerce && _credits != null)
+                  _glass(
+                    Row(mainAxisSize: MainAxisSize.min, children: [
+                      const Icon(Icons.timer_outlined, color: Colors.white, size: 18),
+                      const SizedBox(width: 6),
+                      Text('${(_credits! / 60).floor()} min de venta', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
+                    ]),
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                    radius: 999,
+                  ),
+              ]),
+            ),
+            const Spacer(),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: _mode == CreateMode.live ? _livePanel() : _videoPanel(),
+            ),
+            const SizedBox(height: 14),
+            _tabs(),
+          ]),
+        ),
+      ]),
+    );
+  }
+
+  Widget _livePanel() => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
+          _Tool(icon: Icons.flip_camera_ios_rounded, label: 'Girar', onTap: _cam == null ? null : _flip),
+          _Tool(icon: _commerce ? Icons.storefront_rounded : Icons.forum_rounded, label: _commerce ? 'Venta' : 'Social', onTap: _pickMode),
+          if (_commerce)
+            _Tool(icon: Icons.inventory_2_rounded, label: 'Productos', onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SellerScreen()))),
+          _Tool(icon: Icons.tune_rounded, label: 'Ajustes', onTap: _settings),
+        ]),
+        const SizedBox(height: 14),
+        _glass(
+          Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Row(children: [
+              ValueListenableBuilder(valueListenable: api.user, builder: (_, u, _) => Avatar(user: u, size: 40)),
+              const SizedBox(width: 10),
+              Expanded(
+                child: TextField(
+                  controller: _title,
+                  maxLength: 80,
+                  onChanged: (_) => setState(() {}),
+                  style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w600),
+                  cursorColor: coral,
+                  decoration: const InputDecoration(
+                    hintText: 'Agrega un título',
+                    hintStyle: TextStyle(color: Colors.white60, fontWeight: FontWeight.w500),
+                    counterText: '',
+                    filled: false,
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                  ),
+                ),
+              ),
+            ]),
+            if (error != null)
+              Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(error!, style: const TextStyle(color: Color(0xFFFFB4A3), fontSize: 13))),
+            const SizedBox(height: 6),
+            FilledButton.icon(
+              style: FilledButton.styleFrom(
+                backgroundColor: coral,
+                foregroundColor: ink,
+                disabledBackgroundColor: coral.withValues(alpha: 0.4),
+                disabledForegroundColor: ink.withValues(alpha: 0.7),
+                minimumSize: const Size.fromHeight(54),
+                textStyle: display(18, color: ink),
+              ),
+              icon: loading ? const SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2, color: ink)) : const Icon(Icons.sensors_rounded),
+              label: const Text('Empezar LIVE'),
+              onPressed: loading || _title.text.trim().length < 3 ? null : _go,
+            ),
+          ]),
+          padding: const EdgeInsets.fromLTRB(12, 6, 12, 12),
+          radius: 22,
+        ),
+      ]);
+
+  Widget _videoPanel() => Column(children: [
+        _glass(const Text('Hasta 3 minutos · lo revisamos antes de publicarlo', style: TextStyle(color: Colors.white, fontSize: 13)),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6), radius: 999),
+        const SizedBox(height: 18),
+        Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
+          _Tool(icon: Icons.photo_library_rounded, label: 'Galería', onTap: () => _video(ImageSource.gallery)),
+          Semantics(
+            button: true,
+            label: 'Grabar video',
+            child: GestureDetector(
+              onTap: () => _video(ImageSource.camera),
+              child: Container(
+                width: 84,
+                height: 84,
+                padding: const EdgeInsets.all(6),
+                decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: Colors.white, width: 5)),
+                child: const DecoratedBox(
+                  decoration: BoxDecoration(
+                      shape: BoxShape.circle, gradient: LinearGradient(colors: [coral, Color(0xFFE11D48)], begin: Alignment.topLeft, end: Alignment.bottomRight)),
+                ),
               ),
             ),
-          errorLine(context),
-          const SizedBox(height: 24),
-          FilledButton.icon(
-            style: FilledButton.styleFrom(backgroundColor: coral, foregroundColor: ink),
-            icon: const Icon(Icons.sensors),
-            label: loading ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2)) : const Text('Empezar LIVE'),
-            onPressed: loading || _title.text.trim().length < 3 ? null : _go,
           ),
+          _Tool(icon: Icons.flip_camera_ios_rounded, label: 'Girar', onTap: _cam == null ? null : _flip),
+        ]),
+      ]);
+
+  Widget _tabs() => Container(
+        color: Colors.black,
+        padding: EdgeInsets.only(top: 10, bottom: 10 + MediaQuery.paddingOf(context).bottom),
+        child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+          _tab('VIDEO', _mode == CreateMode.video, () => setState(() => _mode = CreateMode.video)),
+          _tab('LIVE', _mode == CreateMode.live, () => setState(() => _mode = CreateMode.live)),
+          _tab('COMUNIDAD', false, () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const CommunitiesScreen(pickToPost: true)))),
         ]),
       );
 
-  Widget _mode(bool commerce, IconData icon, String title, String body) => InkWell(
-        borderRadius: card,
-        onTap: () => setState(() => _commerce = commerce),
-        child: Ink(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(color: Colors.white, borderRadius: card, border: Border.all(color: _commerce == commerce ? ink : line, width: _commerce == commerce ? 2 : 1)),
-          child: Row(children: [
-            Icon(icon),
-            const SizedBox(width: 12),
-            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(title, style: display(17)), Text(body, style: const TextStyle(color: muted, fontSize: 13))])),
-            Icon(_commerce == commerce ? Icons.radio_button_checked : Icons.radio_button_off),
+  Widget _tab(String label, bool selected, VoidCallback onTap) => Semantics(
+        selected: selected,
+        button: true,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(8),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Text(label, style: TextStyle(color: selected ? Colors.white : Colors.white54, fontWeight: FontWeight.w800, fontSize: 15, letterSpacing: 0.6)),
+              const SizedBox(height: 5),
+              Container(width: 5, height: 5, decoration: BoxDecoration(shape: BoxShape.circle, color: selected ? coral : Colors.transparent)),
+            ]),
+          ),
+        ),
+      );
+
+  Future<void> _pickMode() async {
+    final r = await showModalBottomSheet<bool>(
+      context: context,
+      builder: (c) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text('¿Para qué es tu LIVE?', style: display(22)),
+            const SizedBox(height: 12),
+            _SheetCard(children: [
+              _SheetRow(icon: Icons.forum_rounded, title: 'Social', body: 'Conversa con tu gente. Gratis y sin vender.', trailing: _check(!_commerce), onTap: () => Navigator.pop(c, false)),
+              _SheetRow(
+                icon: Icons.storefront_rounded,
+                title: 'Venta',
+                body: 'Muestra productos de tu tienda, lanza ofertas y trivias. Necesitas tienda aprobada y minutos.',
+                trailing: _check(_commerce),
+                onTap: () => Navigator.pop(c, true),
+              ),
+            ]),
+          ]),
+        ),
+      ),
+    );
+    if (r != null) setState(() => _commerce = r);
+  }
+
+  Widget _check(bool on) => Icon(on ? Icons.check_circle_rounded : Icons.circle_outlined, color: on ? ink : line);
+
+  Future<void> _settings() => showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        builder: (c) => Padding(
+          padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + MediaQuery.viewInsetsOf(c).bottom),
+          child: SafeArea(
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Text('Ajustes del LIVE', style: display(22)),
+              const SizedBox(height: 12),
+              _SheetCard(children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+                  child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    const Padding(padding: EdgeInsets.only(top: 14), child: Icon(Icons.notes_rounded, size: 26)),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: TextField(
+                        controller: _description,
+                        maxLength: 300,
+                        maxLines: 3,
+                        minLines: 1,
+                        decoration: const InputDecoration(labelText: 'Descripción (opcional)', hintText: 'Qué vas a mostrar o conversar'),
+                      ),
+                    ),
+                  ]),
+                ),
+              ]),
+              const SizedBox(height: 10),
+              _SheetCard(children: [
+                _SheetRow(
+                  icon: Icons.block_rounded,
+                  title: 'Personas bloqueadas',
+                  body: 'Revisa a quién bloqueaste.',
+                  trailing: const Icon(Icons.chevron_right_rounded, color: muted),
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const BlocksScreen())),
+                ),
+                _SheetRow(
+                  icon: Icons.storefront_rounded,
+                  title: 'Mi tienda y productos',
+                  body: 'Prepara lo que vas a mostrar en un LIVE de venta.',
+                  trailing: const Icon(Icons.chevron_right_rounded, color: muted),
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SellerScreen())),
+                ),
+              ]),
+            ]),
+          ),
+        ),
+      );
+}
+
+/// Herramienta del estudio: ícono grande sobre la cámara con su nombre debajo.
+class _Tool extends StatelessWidget {
+  const _Tool({required this.icon, required this.label, this.onTap});
+  final IconData icon;
+  final String label;
+  final VoidCallback? onTap;
+  @override
+  Widget build(BuildContext context) => Semantics(
+        button: true,
+        enabled: onTap != null,
+        label: label,
+        excludeSemantics: true,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(14),
+          child: Opacity(
+            opacity: onTap == null ? 0.45 : 1,
+            child: SizedBox(
+              width: 72,
+              height: 64,
+              child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                Icon(icon, color: Colors.white, size: 30, shadows: const [Shadow(blurRadius: 8, color: Colors.black54)]),
+                const SizedBox(height: 4),
+                Text(label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600, shadows: [Shadow(blurRadius: 6, color: Colors.black54)])),
+              ]),
+            ),
+          ),
+        ),
+      );
+}
+
+class _SheetCard extends StatelessWidget {
+  const _SheetCard({required this.children});
+  final List<Widget> children;
+  @override
+  Widget build(BuildContext context) => Material(color: Colors.white, borderRadius: card, clipBehavior: Clip.antiAlias, child: Column(children: children));
+}
+
+class _SheetRow extends StatelessWidget {
+  const _SheetRow({required this.icon, required this.title, required this.body, required this.trailing, required this.onTap});
+  final IconData icon;
+  final String title, body;
+  final Widget trailing;
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) => InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Icon(icon, size: 26),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(title, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+                const SizedBox(height: 2),
+                Text(body, style: const TextStyle(color: muted, fontSize: 14)),
+              ]),
+            ),
+            const SizedBox(width: 8),
+            trailing,
           ]),
         ),
       );
@@ -691,8 +1032,9 @@ class _GoLiveScreenState extends State<GoLiveScreen> with Busy {
 
 /// Pantalla de quien transmite: cámara, chat, cifras (sin nombres) y herramientas de venta.
 class BroadcastScreen extends StatefulWidget {
-  const BroadcastScreen({super.key, required this.liveId});
+  const BroadcastScreen({super.key, required this.liveId, this.camera = lk.CameraPosition.front});
   final String liveId;
+  final lk.CameraPosition camera;
   @override
   State<BroadcastScreen> createState() => _BroadcastScreenState();
 }
@@ -707,7 +1049,7 @@ class _BroadcastScreenState extends State<BroadcastScreen> with LiveRoom {
   @override
   void initState() {
     super.initState();
-    connectRoom().then((_) => connectVideo(publish: true)).catchError((_) {});
+    connectRoom().then((_) => connectVideo(publish: true, camera: widget.camera)).catchError((_) {});
     _loadStats();
     _poll = Timer.periodic(const Duration(seconds: 5), (_) => _loadStats());
   }
