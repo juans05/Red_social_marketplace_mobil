@@ -54,7 +54,7 @@ class _LiveStripState extends State<LiveStrip> {
         for (final l in _lives)
           Semantics(
             button: true,
-            label: 'LIVE${l['visibility'] == 'CLOSE_FRIENDS' ? ' para mejores amigos' : ''} de ${(l['host'] as Json)['username']}: ${l['title']}',
+            label: 'LIVE${l['visibility'] == 'PUBLIC' || l['visibility'] == null ? '' : ' para ${audiences[l['visibility']]?.$3.toLowerCase()}'} de ${(l['host'] as Json)['username']}: ${l['title']}',
             child: InkWell(
               onTap: () => openLive(context, l['id'] as String),
               child: SizedBox(
@@ -63,10 +63,10 @@ class _LiveStripState extends State<LiveStrip> {
                   Stack(clipBehavior: Clip.none, alignment: Alignment.bottomCenter, children: [
                     Container(
                       padding: const EdgeInsets.all(2.5),
-                      decoration: BoxDecoration(shape: BoxShape.circle, color: l['visibility'] == 'CLOSE_FRIENDS' ? green : coral),
+                      decoration: BoxDecoration(shape: BoxShape.circle, color: switch (l['visibility']) { 'FRIENDS' => blue, 'CLOSE_FRIENDS' => green, _ => coral }),
                       child: Container(padding: const EdgeInsets.all(2), decoration: const BoxDecoration(shape: BoxShape.circle, color: cream), child: Avatar(user: l['host'] as Json, size: 52)),
                     ),
-                    if (l['visibility'] == 'CLOSE_FRIENDS') const Positioned(top: -2, right: -2, child: CloseFriendsBadge()),
+                    if (l['visibility'] == 'FRIENDS' || l['visibility'] == 'CLOSE_FRIENDS') Positioned(top: -2, right: -2, child: AudienceBadge(audience: l['visibility'] as String)),
                     const Positioned(bottom: -6, child: LiveBadge(small: true)),
                   ]),
                   const SizedBox(height: 10),
@@ -631,7 +631,7 @@ class _CreateScreenState extends State<CreateScreen> with Busy {
   final _description = TextEditingController();
   late CreateMode _mode = widget.mode;
   late bool _commerce = widget.commerce;
-  bool _closeFriends = false; // solo LIVE social
+  String _audience = 'PUBLIC'; // amigos y súper amigos: solo LIVE social
   int? _credits;
   lk.LocalVideoTrack? _cam;
   var _pos = lk.CameraPosition.front;
@@ -699,7 +699,7 @@ class _CreateScreenState extends State<CreateScreen> with Busy {
         final l = await api.request('POST', '/lives', body: {
           'title': _title.text.trim(),
           'mode': _commerce ? 'COMMERCE' : 'SOCIAL',
-          if (!_commerce && _closeFriends) 'visibility': 'CLOSE_FRIENDS',
+          'visibility': _commerce ? 'PUBLIC' : _audience,
           if (_description.text.trim().isNotEmpty) 'description': _description.text.trim(),
         }) as Json;
         try {
@@ -784,7 +784,7 @@ class _CreateScreenState extends State<CreateScreen> with Busy {
           if (_commerce)
             _Tool(icon: Icons.inventory_2_rounded, label: 'Productos', onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SellerScreen())))
           else
-            _Tool(icon: _closeFriends ? Icons.stars_rounded : Icons.public_rounded, label: _closeFriends ? 'Amigos' : 'Público', onTap: _pickAudience),
+            _Tool(icon: audiences[_audience]!.$1, label: audiences[_audience]!.$3, onTap: _pickAudience),
           _Tool(icon: Icons.tune_rounded, label: 'Ajustes', onTap: _settings),
         ]),
         const SizedBox(height: 14),
@@ -914,53 +914,61 @@ class _CreateScreenState extends State<CreateScreen> with Busy {
     if (r != null) setState(() => _commerce = r);
   }
 
-  // Público del LIVE: todos o solo mi lista de mejores amigos.
+  // Público del LIVE: comunidad (todos), amigos (se siguen mutuamente) o súper amigos (mi lista).
   Future<void> _pickAudience() async {
     List<Json>? friends;
-    final r = await showModalBottomSheet<bool>(
+    var asked = false;
+    final r = await showModalBottomSheet<String>(
       context: context,
       backgroundColor: Colors.white,
       isScrollControlled: true,
       builder: (c) => StatefulBuilder(builder: (c, set) {
-        if (friends == null) {
+        if (!asked) {
+          asked = true;
           api.request('GET', '/users/me/friends').then((v) {
             if (c.mounted) set(() => friends = (v as List).cast<Json>());
           }).catchError((_) {
             if (c.mounted) set(() => friends = []);
           });
         }
-        final n = friends?.where((f) => f['isCloseFriend'] == true).length;
-        Widget option(bool close, Widget icon, String title, Widget? sub) => InkWell(
-              onTap: () => Navigator.pop(c, close),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                child: Row(children: [
-                  icon,
-                  const SizedBox(width: 14),
-                  Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(title, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w500)), ?sub])),
-                  Icon(_closeFriends == close ? Icons.radio_button_checked_rounded : Icons.radio_button_off_rounded, color: _closeFriends == close ? ink : muted, size: 26),
-                ]),
-              ),
-            );
+        String people(int n) => n == 1 ? '1 persona' : '$n personas';
+        final f = friends;
+        Widget option(String value, Widget sub) {
+          final (icon, color, title) = audiences[value]!;
+          final on = _audience == value;
+          return InkWell(
+            onTap: () => Navigator.pop(c, value),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              child: Row(children: [
+                CircleAvatar(radius: 26, backgroundColor: color, child: Icon(icon, color: color == line ? ink : Colors.white, size: 28)),
+                const SizedBox(width: 14),
+                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(title, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w500)), sub])),
+                Icon(on ? Icons.radio_button_checked_rounded : Icons.radio_button_off_rounded, color: on ? ink : muted, size: 26),
+              ]),
+            ),
+          );
+        }
+
+        const subStyle = TextStyle(color: muted, fontSize: 15);
         return SafeArea(
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             Text('Público', style: display(20)),
             const SizedBox(height: 10),
             const Divider(),
             const SizedBox(height: 6),
-            option(false, const CircleAvatar(radius: 26, backgroundColor: line, child: Icon(Icons.groups_rounded, color: ink, size: 28)), 'Todos', const Text('Cualquiera puede entrar', style: TextStyle(color: muted))),
+            option('PUBLIC', const Text('Todos pueden entrar', style: subStyle)),
+            option('FRIENDS', Text(f == null ? 'Cargando…' : '${people(f.length)} · se siguen mutuamente contigo', style: subStyle)),
             option(
-              true,
-              const CircleAvatar(radius: 26, backgroundColor: green, child: Icon(Icons.star_rounded, color: Colors.white, size: 28)),
-              'Mejores amigos',
+              'CLOSE_FRIENDS',
               InkWell(
                 onTap: () async {
                   await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const FriendsScreen()));
-                  if (c.mounted) set(() => friends = null);
+                  if (c.mounted) set(() => asked = false);
                 },
                 child: Padding(
                   padding: const EdgeInsets.symmetric(vertical: 2),
-                  child: Text(n == null ? 'Cargando…' : '${n == 1 ? '1 persona' : '$n personas'} · Editar lista ›', style: const TextStyle(color: muted, fontSize: 15)),
+                  child: Text(f == null ? 'Cargando…' : '${people(f.where((x) => x['isCloseFriend'] == true).length)} · Editar lista ›', style: subStyle),
                 ),
               ),
             ),
@@ -972,7 +980,7 @@ class _CreateScreenState extends State<CreateScreen> with Busy {
                 Icon(Icons.info_outline_rounded, size: 22),
                 SizedBox(width: 10),
                 Expanded(
-                  child: Text('Tus mejores amigos reciben un aviso cuando empiezas y solo ellos pueden entrar. Nadie más se entera de quién está en tu lista.',
+                  child: Text('Con Amigos o Súper amigos solo ese público recibe el aviso y puede entrar. Nadie se entera de quién está en tu lista de súper amigos.',
                       style: TextStyle(color: muted, fontSize: 14, height: 1.35)),
                 ),
               ]),
@@ -981,7 +989,7 @@ class _CreateScreenState extends State<CreateScreen> with Busy {
         );
       }),
     );
-    if (r != null) setState(() => _closeFriends = r);
+    if (r != null) setState(() => _audience = r);
   }
 
   Widget _check(bool on) => Icon(on ? Icons.check_circle_rounded : Icons.circle_outlined, color: on ? ink : line);
@@ -1059,10 +1067,11 @@ class _Tool extends StatelessWidget {
               child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
                 Icon(icon, color: Colors.white, size: 30, shadows: const [Shadow(blurRadius: 8, color: Colors.black54)]),
                 const SizedBox(height: 4),
-                Text(label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600, shadows: [Shadow(blurRadius: 6, color: Colors.black54)])),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(label,
+                      maxLines: 1, style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600, shadows: [Shadow(blurRadius: 6, color: Colors.black54)])),
+                ),
               ]),
             ),
           ),

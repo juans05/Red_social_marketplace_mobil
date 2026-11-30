@@ -107,17 +107,30 @@ ThemeData buildTheme(Brightness _) {
   );
 }
 
-/// Estrella verde de "mejores amigos".
-class CloseFriendsBadge extends StatelessWidget {
-  const CloseFriendsBadge({super.key, this.size = 20});
+const blue = Color(0xFF2563EB); // público "Amigos"
+
+/// Público de un LIVE: ícono, color y nombre. PUBLIC = la comunidad (todos).
+const audiences = {
+  'PUBLIC': (Icons.public_rounded, line, 'Comunidad'),
+  'FRIENDS': (Icons.people_alt_rounded, blue, 'Amigos'),
+  'CLOSE_FRIENDS': (Icons.star_rounded, green, 'Súper amigos'),
+};
+
+/// Insignia redonda del público de un LIVE privado (azul amigos, verde súper amigos).
+class AudienceBadge extends StatelessWidget {
+  const AudienceBadge({super.key, this.audience = 'CLOSE_FRIENDS', this.size = 20});
+  final String audience;
   final double size;
   @override
-  Widget build(BuildContext context) => Container(
-        width: size,
-        height: size,
-        decoration: BoxDecoration(color: green, shape: BoxShape.circle, border: Border.all(color: cream, width: 2)),
-        child: Icon(Icons.star_rounded, color: Colors.white, size: size * 0.62),
-      );
+  Widget build(BuildContext context) {
+    final (icon, color, _) = audiences[audience] ?? audiences['CLOSE_FRIENDS']!;
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(color: color, shape: BoxShape.circle, border: Border.all(color: cream, width: 2)),
+      child: Icon(icon, color: Colors.white, size: size * 0.6),
+    );
+  }
 }
 
 /// Etiqueta "EN VIVO" coral con texto tinta (contraste AA).

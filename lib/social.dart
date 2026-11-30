@@ -814,7 +814,7 @@ class _ProfileScreenState extends State<ProfileScreen> with Busy {
             onSelected: _block,
             itemBuilder: (_) => [
               if (p['isFriend'] == true)
-                PopupMenuItem(value: 'CLOSE', child: Text(p['isCloseFriend'] == true ? 'Quitar de mejores amigos' : 'Agregar a mejores amigos')),
+                PopupMenuItem(value: 'CLOSE', child: Text(p['isCloseFriend'] == true ? 'Quitar de súper amigos' : 'Agregar a súper amigos')),
               ...p['blockedAs'] == null
                   ? const [PopupMenuItem(value: 'MUTE', child: Text('Silenciar')), PopupMenuItem(value: 'BLOCK', child: Text('Bloquear'))]
                   : [PopupMenuItem(value: null, child: Text(p['blockedAs'] == 'BLOCK' ? 'Desbloquear' : 'Dejar de silenciar'))],
@@ -833,7 +833,7 @@ class _ProfileScreenState extends State<ProfileScreen> with Busy {
                     child: Wrap(spacing: 8, children: [
                       if (p['followsMe'] == true && p['isFriend'] != true) const _Tag(icon: Icons.person_add_alt_1_rounded, label: 'Te sigue'),
                       if (p['isFriend'] == true) const _Tag(icon: Icons.people_alt_rounded, label: 'Se siguen mutuamente'),
-                      if (p['isCloseFriend'] == true) const _Tag(icon: Icons.star_rounded, label: 'Mejores amigos', color: green),
+                      if (p['isCloseFriend'] == true) const _Tag(icon: Icons.star_rounded, label: 'Súper amigos', color: green),
                     ]),
                   ),
                 errorLine(context),
@@ -1232,7 +1232,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ]),
       ('Cómo usas LIVEZA', [
         (Icons.favorite_border_rounded, 'Notificaciones', null, () => push(const NotificationsScreen())),
-        (Icons.stars_rounded, 'Amigos y mejores amigos', 'Quienes se siguen mutuamente contigo', () => push(const FriendsScreen())),
+        (Icons.stars_rounded, 'Amigos y súper amigos', 'Quienes se siguen mutuamente contigo', () => push(const FriendsScreen())),
         (Icons.receipt_long_outlined, 'Mis compras', null, () => push(const MyOrdersScreen())),
         (Icons.block_rounded, 'Bloqueados y silenciados', null, () => push(const BlocksScreen())),
       ]),
@@ -1306,7 +1306,7 @@ class _Tag extends StatelessWidget {
       );
 }
 
-/// Amigos (se siguen mutuamente). La estrella los pone o quita de mis mejores amigos; no se les avisa.
+/// Amigos (se siguen mutuamente). La estrella los pone o quita de mis súper amigos; no se les avisa.
 class FriendsScreen extends StatefulWidget {
   const FriendsScreen({super.key});
   @override
@@ -1353,11 +1353,11 @@ class _FriendsScreenState extends State<FriendsScreen> with Busy {
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(color: greenBg, borderRadius: BorderRadius.circular(16)),
             child: Row(children: [
-              const CloseFriendsBadge(size: 40),
+              const AudienceBadge(size: 40),
               const SizedBox(width: 12),
               Expanded(
                 child: Text(
-                  'Mejores amigos: ${close == 1 ? '1 persona' : '$close personas'}. Toca la estrella para elegirlos. Podrás hacer LIVEs solo para ellos y nadie se entera de quién está en tu lista.',
+                  'Súper amigos: ${close == 1 ? '1 persona' : '$close personas'}. Toca la estrella para elegirlos. Puedes hacer LIVEs solo para ellos, o para todos tus amigos, y nadie se entera de quién está en tu lista.',
                   style: const TextStyle(fontSize: 14, height: 1.35),
                 ),
               ),
@@ -1383,7 +1383,7 @@ class _FriendsScreenState extends State<FriendsScreen> with Busy {
               subtitle: Text('@${f['username']}'),
               onTap: () => openProfile(context, f['username'] as String),
               trailing: IconButton(
-                tooltip: f['isCloseFriend'] == true ? 'Quitar de mejores amigos' : 'Agregar a mejores amigos',
+                tooltip: f['isCloseFriend'] == true ? 'Quitar de súper amigos' : 'Agregar a súper amigos',
                 isSelected: f['isCloseFriend'] == true,
                 onPressed: () => _toggle(f),
                 icon: const Icon(Icons.star_outline_rounded, size: 30, color: muted),
@@ -1471,7 +1471,11 @@ class _NotificationsScreenState extends State<NotificationsScreen> with Busy {
     return switch (n['type']) {
       'NEW_FOLLOWER' => '@${p['username']} empezó a seguirte',
       'COMMENT' => '@${p['username']} comentó tu video',
-      'LIVE_STARTED' => p['closeFriends'] == true ? 'Empezó un LIVE para mejores amigos: ${p['title'] ?? ''}' : 'Empezó un LIVE: ${p['title'] ?? ''}',
+      'LIVE_STARTED' => switch (p['audience'] ?? (p['closeFriends'] == true ? 'CLOSE_FRIENDS' : null)) {
+          'FRIENDS' => 'Empezó un LIVE para amigos: ${p['title'] ?? ''}',
+          'CLOSE_FRIENDS' => 'Empezó un LIVE para súper amigos: ${p['title'] ?? ''}',
+          _ => 'Empezó un LIVE: ${p['title'] ?? ''}',
+        },
       'ORDER_UPDATED' => orderNotice('${p['status']}'),
       'MODERATION' when p['decision'] == 'APPROVED' =>
         p['limited'] == true ? 'Tu video se publicó con alcance limitado (solo perfil y seguidores)' : 'Tu video fue aprobado y ya está publicado',
