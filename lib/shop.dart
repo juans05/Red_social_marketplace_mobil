@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -65,7 +66,8 @@ String left(DateTime until) {
   return d.inMinutes >= 1 ? '${d.inMinutes} min' : '${d.inSeconds} s';
 }
 
-Widget productImage(Json p, {double? w, double? h, double radius = 14}) {
+/// [decodeWidth]: ancho real en pantalla cuando [w] es infinito (celda de cuadrícula).
+Widget productImage(Json p, {double? w, double? h, double radius = 14, double? decodeWidth}) {
   final imgs = (p['images'] as List?) ?? const [];
   final noPhoto = DecoratedBox(
     decoration: BoxDecoration(gradient: gradientFor('${p['id']}')),
@@ -78,7 +80,7 @@ Widget productImage(Json p, {double? w, double? h, double radius = 14}) {
       height: h,
       child: imgs.isEmpty
           ? noPhoto
-          : Image.network(imgs.first as String, fit: BoxFit.cover, errorBuilder: (_, _, _) => noPhoto),
+          : netImage(imgs.first as String, decodeWidth: decodeWidth ?? w, fit: BoxFit.cover, fallback: noPhoto),
     ),
   );
 }
@@ -243,7 +245,7 @@ class ProductTile extends StatelessWidget {
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Expanded(
           child: Stack(fit: StackFit.expand, children: [
-            productImage(p, w: double.infinity, radius: 16),
+            productImage(p, w: double.infinity, radius: 16, decodeWidth: MediaQuery.sizeOf(context).width / 2), // cuadrícula de 2
             if (soldOut)
               Positioned(
                 left: 8,
@@ -330,7 +332,7 @@ class _HoldsScreenState extends State<HoldsScreen> with Busy {
           child: ListView(padding: const EdgeInsets.fromLTRB(16, 0, 16, 24), children: [
             const Text('Lo que agregas se reserva 30 minutos. Pagas a cada tienda directo por Yape o Plin.', style: TextStyle(color: muted)),
             errorLine(context),
-            if (loading && _groups.isEmpty) const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator())),
+            if (loading && _groups.isEmpty) const Padding(padding: EdgeInsets.all(32), child: Center(child: TapzaLoader())),
             if (!loading && _groups.isEmpty)
               const Padding(
                 padding: EdgeInsets.symmetric(vertical: 48),
@@ -377,7 +379,7 @@ class _HoldsScreenState extends State<HoldsScreen> with Busy {
             OutlinedButton.icon(
               icon: const Icon(Icons.chat, color: whatsapp),
               label: const Text('Coordinar el pago por WhatsApp'),
-              onPressed: () => openWhatsApp(context, store['whatsappNumber'] as String?, 'Hola, tengo productos de tu tienda en mi carrito de LIVEZA y quiero pagar.'),
+              onPressed: () => openWhatsApp(context, store['whatsappNumber'] as String?, 'Hola, tengo productos de tu tienda en mi carrito de Tapza y quiero pagar.'),
             ),
         ]),
       ),
@@ -429,7 +431,7 @@ Widget _row(String label, String value, {bool big = false, Color color = ink}) =
 
 // ======================= Pago =======================
 
-/// Crea el pedido (una vez, con clave de idempotencia) y guía el pago fuera de LIVEZA:
+/// Crea el pedido (una vez, con clave de idempotencia) y guía el pago fuera de Tapza:
 /// copiar el número de la tienda, pagar en Yape/Plin y subir la captura.
 class PaymentScreen extends StatefulWidget {
   const PaymentScreen({super.key, this.storeId, this.method, this.preview, this.orderId, this.delivery});
@@ -477,7 +479,7 @@ class _PaymentScreenState extends State<PaymentScreen> with Busy {
         body: o == null
             ? Center(
                 child: loading
-                    ? const Column(mainAxisSize: MainAxisSize.min, children: [CircularProgressIndicator(), SizedBox(height: 12), Text('Preparando tu pedido…', style: TextStyle(color: muted))])
+                    ? const Column(mainAxisSize: MainAxisSize.min, children: [TapzaLoader(), SizedBox(height: 12), Text('Preparando tu pedido…', style: TextStyle(color: muted))])
                     : Padding(padding: const EdgeInsets.all(24), child: errorLine(context)),
               )
             : o['status'] == 'PENDING_PAYMENT'
@@ -499,7 +501,7 @@ class _PaymentScreenState extends State<PaymentScreen> with Busy {
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14), border: Border.all(color: line)),
         child: const Text(
-          'El pago se hace fuera de LIVEZA, directo a la tienda. LIVEZA no recibe ni guarda tu dinero. '
+          'El pago se hace fuera de Tapza, directo a la tienda. Tapza no recibe ni guarda tu dinero. '
           'La tienda confirma tu pedido cuando revisa tu comprobante.',
           style: TextStyle(fontSize: 13, color: muted, height: 1.4),
         ),
@@ -566,7 +568,7 @@ class _OrderDetailState extends State<OrderDetail> {
       'PAID' => ('¡Pago confirmado!', o['deliveryMethod'] == null ? 'Coordina la entrega con la tienda por WhatsApp.' : 'La tienda preparará tu pedido.'),
       'PROCESSING' => ('Preparando tu pedido', 'Te avisaremos cuando ${pickup ? 'esté listo para recoger' : 'salga'}.'),
       'SHIPPED' => (pickup ? 'Listo para recoger' : 'Tu pedido va en camino', pickup ? 'Acércate a recogerlo.' : 'Pronto llegará a tu dirección.'),
-      'FULFILLED' => ('Pedido entregado', 'Gracias por comprar en LIVEZA. Califica lo que compraste.'),
+      'FULFILLED' => ('Pedido entregado', 'Gracias por comprar en Tapza. Califica lo que compraste.'),
       'CANCELLED' => ('Pedido cancelado', 'Los productos volvieron a la tienda.'),
       _ => ('Falta pagar', 'Sube el comprobante para que la tienda confirme tu pedido.'),
     };
@@ -615,7 +617,7 @@ class _OrderDetailState extends State<OrderDetail> {
           style: FilledButton.styleFrom(backgroundColor: whatsapp),
           icon: const Icon(Icons.chat),
           label: const Text('Escribir a la tienda'),
-          onPressed: () => openWhatsApp(context, store['whatsappNumber'] as String, 'Hola, te escribo por mi pedido de LIVEZA (${(o['id'] as String).substring(0, 8)}).'),
+          onPressed: () => openWhatsApp(context, store['whatsappNumber'] as String, 'Hola, te escribo por mi pedido de Tapza (${(o['id'] as String).substring(0, 8)}).'),
         ),
     ]);
   }
@@ -679,11 +681,27 @@ class _HoldSheet extends StatefulWidget {
 }
 
 class _HoldSheetState extends State<_HoldSheet> with Busy {
-  String? _option;
+  String? _option; // producto con tallas sueltas (sin variantes)
+  late final List<(String, List<String>)> _groups = [
+    for (final g in (widget.product['variantGroups'] as List?) ?? const []) ('${g['name']}', (g['values'] as List).cast<String>()),
+  ];
+  late final Map<String, int> _stock = {for (final v in (widget.product['variants'] as List?) ?? const []) '${v['label']}': v['stock'] as int};
+  late final List<List<String>> _combos = variantCombos([for (final g in _groups) g.$2]);
+  late final List<String?> _pick = List.filled(_groups.length, null);
+  int _photo = 0;
+
+  String? get _chosen => _groups.isEmpty ? _option : (_pick.contains(null) ? null : _pick.join(' / '));
+
+  // ¿Queda algún [value] del grupo [i] con lo ya elegido en los demás grupos?
+  bool _inStock(int i, String value, List<String?> pick) => _combos.any((c) =>
+      c[i] == value && (_stock[c.join(' / ')] ?? 0) > 0 && [for (var j = 0; j < c.length; j++) j == i || pick[j] == null || pick[j] == c[j]].every((ok) => ok));
+
+  // Lo agotado se puede tocar: la hoja dice "Agotado en Rojo / M" y el botón queda apagado.
+  void _choose(int i, String value) => setState(() => _pick[i] = _pick[i] == value ? null : value);
 
   Future<void> _hold() => run(() async {
         final nav = Navigator.of(context), messenger = ScaffoldMessenger.of(context);
-        final body = {'productId': widget.product['id'], if (_option != null) 'option': _option};
+        final body = {'productId': widget.product['id'], if (_chosen != null) 'option': _chosen};
         await api.request('POST', widget.liveId == null ? '/holds' : '/lives/${widget.liveId}/hold', body: body);
         refreshHolds();
         messenger.showSnackBar(SnackBar(
@@ -694,33 +712,76 @@ class _HoldSheetState extends State<_HoldSheet> with Busy {
   @override
   Widget build(BuildContext context) {
     final p = widget.product, options = ((p['options'] as List?) ?? const []).cast<String>();
-    final offer = widget.offer, stock = p['stock'] as int? ?? 0;
+    final images = ((p['images'] as List?) ?? const []).cast<String>();
+    final offer = widget.offer, chosen = _chosen;
+    final stock = _groups.isNotEmpty && chosen != null ? _stock[chosen] ?? 0 : p['stock'] as int? ?? 0;
     return SafeArea(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Row(children: [
-            productImage(p, w: 72, h: 90),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text('${p['title']}', style: display(18)),
-                if ((p['description'] as String?)?.isNotEmpty ?? false)
-                  Text('${p['description']}', maxLines: 3, overflow: TextOverflow.ellipsis, style: const TextStyle(color: muted, fontSize: 13)),
-                const SizedBox(height: 4),
-                Row(children: [
-                  Text(soles(offer?['offerPrice'] ?? p['price']), style: display(20)),
-                  if (offer != null) ...[
-                    const SizedBox(width: 8),
-                    Text(soles(p['price']), style: const TextStyle(color: muted, decoration: TextDecoration.lineThrough)),
-                  ],
-                ]),
-                Text(stock > 0 ? 'Quedan $stock' : 'Agotado', style: TextStyle(color: stock > 0 ? muted : danger, fontSize: 13)),
-                Stars(rating: p['rating'] as Json?),
+          if (images.length <= 1)
+            productImage(p, h: images.isEmpty ? 160 : 340, decodeWidth: MediaQuery.sizeOf(context).width)
+          else ...[
+            SizedBox(
+              height: 340,
+              child: PageView.builder(
+                itemCount: images.length,
+                onPageChanged: (i) => setState(() => _photo = i),
+                itemBuilder: (_, i) => Semantics(
+                  label: 'Foto ${i + 1} de ${images.length}',
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(14),
+                    child: netImage(images[i], decodeWidth: MediaQuery.sizeOf(context).width, fit: BoxFit.cover),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            ExcludeSemantics(
+              child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                for (var i = 0; i < images.length; i++)
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 200),
+                    margin: const EdgeInsets.symmetric(horizontal: 3),
+                    width: i == _photo ? 18 : 6,
+                    height: 6,
+                    decoration: BoxDecoration(color: i == _photo ? fucsiaDark : line, borderRadius: BorderRadius.circular(3)),
+                  ),
               ]),
             ),
+          ],
+          const SizedBox(height: 12),
+          Text('${p['title']}', style: display(20)),
+          const SizedBox(height: 4),
+          Row(children: [
+            Text(soles(offer?['offerPrice'] ?? p['price']), style: display(22)),
+            if (offer != null) ...[
+              const SizedBox(width: 8),
+              Text(soles(p['price']), style: const TextStyle(color: muted, decoration: TextDecoration.lineThrough)),
+            ],
+            const Spacer(),
+            Stars(rating: p['rating'] as Json?),
           ]),
-          if (options.isNotEmpty) ...[
+          if ((p['description'] as String?)?.isNotEmpty ?? false)
+            Padding(padding: const EdgeInsets.only(top: 6), child: Text('${p['description']}', style: const TextStyle(color: muted, fontSize: 14, height: 1.35))),
+          for (var i = 0; i < _groups.length; i++) ...[
+            const SizedBox(height: 16),
+            Text(_pick[i] == null ? _groups[i].$1 : '${_groups[i].$1}: ${_pick[i]}', style: const TextStyle(fontWeight: FontWeight.w700)),
+            const SizedBox(height: 8),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              for (final v in _groups[i].$2)
+                Builder(builder: (_) {
+                  final ok = _inStock(i, v, _pick);
+                  return ChoiceChip(
+                    label: Text(v, style: TextStyle(decoration: ok ? null : TextDecoration.lineThrough, color: ok ? null : muted)),
+                    tooltip: ok ? null : '$v agotado',
+                    selected: _pick[i] == v,
+                    onSelected: (_) => _choose(i, v),
+                  );
+                }),
+            ]),
+          ],
+          if (_groups.isEmpty && options.isNotEmpty) ...[
             const SizedBox(height: 16),
             const Text('Talla', style: TextStyle(fontWeight: FontWeight.w700)),
             const SizedBox(height: 8),
@@ -728,11 +789,16 @@ class _HoldSheetState extends State<_HoldSheet> with Busy {
               for (final o in options) ChoiceChip(label: Text(o), selected: _option == o, onSelected: (_) => setState(() => _option = o)),
             ]),
           ],
+          const SizedBox(height: 10),
+          Text(
+            stock > 0 ? 'Quedan $stock${_groups.isNotEmpty && chosen != null ? ' en $chosen' : ''}' : (chosen != null && _groups.isNotEmpty ? 'Agotado en $chosen' : 'Agotado'),
+            style: TextStyle(color: stock > 0 ? muted : danger, fontSize: 13),
+          ),
           errorLine(context),
           const SizedBox(height: 16),
           FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: coral, foregroundColor: ink),
-            onPressed: loading || stock == 0 || (options.isNotEmpty && _option == null) ? null : _hold,
+            style: FilledButton.styleFrom(backgroundColor: fucsia, foregroundColor: ink),
+            onPressed: loading || stock == 0 || (options.isNotEmpty && chosen == null) ? null : _hold,
             child: loading
                 ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2))
                 : Text(widget.liveId == null ? 'Agregar al carrito' : 'Separar 30 min'),
@@ -790,7 +856,7 @@ class _StoreScreenState extends State<StoreScreen> with Busy {
               ),
       ),
       body: s == null
-          ? Center(child: loading ? const CircularProgressIndicator() : errorLine(context))
+          ? Center(child: loading ? const TapzaLoader() : errorLine(context))
           : CustomScrollView(slivers: [
               SliverToBoxAdapter(
                 child: Padding(
@@ -800,7 +866,7 @@ class _StoreScreenState extends State<StoreScreen> with Busy {
                     const SizedBox(width: 12),
                     Expanded(child: Text('${s['description'] ?? '@${(s['owner'] as Json)['username']}'}', style: const TextStyle(color: muted))),
                     if (s['whatsappNumber'] != null)
-                      IconButton(tooltip: 'WhatsApp de la tienda', icon: const Icon(Icons.chat, color: whatsapp), onPressed: () => openWhatsApp(context, s['whatsappNumber'] as String, 'Hola, vi tu tienda en LIVEZA')),
+                      IconButton(tooltip: 'WhatsApp de la tienda', icon: const Icon(Icons.chat, color: whatsapp), onPressed: () => openWhatsApp(context, s['whatsappNumber'] as String, 'Hola, vi tu tienda en Tapza')),
                   ]),
                 ),
               ),
@@ -896,11 +962,11 @@ class _SellerScreenState extends State<SellerScreen> with Busy {
               backgroundColor: ink,
               foregroundColor: Colors.white,
               icon: const Icon(Icons.add),
-              label: const Text('Producto'),
+              label: const Text('Agregar producto'),
               onPressed: () => _editProduct(),
             ),
       body: !_loaded
-          ? Center(child: loading ? const CircularProgressIndicator() : errorLine(context))
+          ? Center(child: loading ? const TapzaLoader() : errorLine(context))
           : s == null
               ? ListView(padding: const EdgeInsets.all(24), children: [
                   Text('Vende en vivo', style: display(28)),
@@ -950,9 +1016,39 @@ class _SellerScreenState extends State<SellerScreen> with Busy {
                     ),
                     const SizedBox(height: 20),
                     Row(children: [
+                      Expanded(child: Text('Productos (${_products.length})', style: display(20))),
+                      if (_products.isNotEmpty) TextButton.icon(onPressed: () => _editProduct(), icon: const Icon(Icons.add_rounded), label: const Text('Agregar')),
+                    ]),
+                    if (_products.isEmpty)
+                      Container(
+                        margin: const EdgeInsets.only(top: 10),
+                        padding: const EdgeInsets.all(18),
+                        decoration: BoxDecoration(borderRadius: card, border: Border.all(color: line, width: 1.5)),
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                          const Icon(Icons.add_photo_alternate_outlined, size: 40, color: fucsiaDark),
+                          const SizedBox(height: 8),
+                          Text('Sube tu primer producto', textAlign: TextAlign.center, style: display(18)),
+                          const SizedBox(height: 4),
+                          const Text('Fotos, precio, stock y tallas. Aparece en tu tienda y lo puedes mostrar en tus LIVE.',
+                              textAlign: TextAlign.center, style: TextStyle(color: muted, height: 1.35)),
+                          const SizedBox(height: 14),
+                          FilledButton.icon(onPressed: () => _editProduct(), icon: const Icon(Icons.add_rounded), label: const Text('Agregar producto')),
+                        ]),
+                      ),
+                    for (final p in _products)
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: productImage(p, w: 48, h: 60, radius: 10),
+                        title: Text('${p['title']}'),
+                        subtitle: Text('${soles(p['price'])} · stock ${p['stock']}${(p['options'] as List).isEmpty ? '' : ' · ${(p['options'] as List).length} opciones'}'),
+                        trailing: p['status'] == 'ACTIVE' ? null : const Text('Oculto', style: TextStyle(color: muted)),
+                        onTap: () => _editProduct(p),
+                      ),
+                    const SizedBox(height: 20),
+                    Row(children: [
                       Text('Pedidos', style: display(20)),
                       const SizedBox(width: 8),
-                      if (review > 0) Badge(label: Text('$review por revisar'), backgroundColor: coral, textColor: ink),
+                      if (review > 0) Badge(label: Text('$review por revisar'), backgroundColor: fucsia, textColor: ink),
                     ]),
                     if (_orders.isEmpty) const Padding(padding: EdgeInsets.symmetric(vertical: 12), child: Text('Aún no tienes pedidos', style: TextStyle(color: muted))),
                     for (final o in _orders.take(20))
@@ -965,18 +1061,6 @@ class _SellerScreenState extends State<SellerScreen> with Busy {
                           await Navigator.of(context).push(MaterialPageRoute(builder: (_) => StoreOrderScreen(order: o)));
                           _load();
                         },
-                      ),
-                    const SizedBox(height: 20),
-                    Text('Productos', style: display(20)),
-                    if (_products.isEmpty) const Padding(padding: EdgeInsets.symmetric(vertical: 12), child: Text('Sube tu primer producto', style: TextStyle(color: muted))),
-                    for (final p in _products)
-                      ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        leading: productImage(p, w: 48, h: 60, radius: 10),
-                        title: Text('${p['title']}'),
-                        subtitle: Text('${soles(p['price'])} · stock ${p['stock']}${(p['options'] as List).isEmpty ? '' : ' · ${(p['options'] as List).join(' ')}'}'),
-                        trailing: p['status'] == 'ACTIVE' ? null : const Text('Oculto', style: TextStyle(color: muted)),
-                        onTap: () => _editProduct(p),
                       ),
                   ]),
                 ),
@@ -1007,16 +1091,19 @@ class _StoreFormState extends State<StoreForm> with Busy {
   Future<void> _save() => run(() async {
         final nav = Navigator.of(context);
         String? v(TextEditingController c) => c.text.trim().isEmpty ? null : c.text.trim();
+        // La gente escribe "987 654 321", "+51 987-654-321" o "S/ 5,00": se limpia antes de enviar.
+        String? phone(TextEditingController c) => v(c)?.replaceAll(RegExp(r'[^\d+]'), '');
+        String? fee(TextEditingController c) => v(c)?.replaceAll(',', '.').replaceAll(RegExp(r'[^\d.]'), '');
         await api.request('PUT', '/stores/me', body: {
           'name': _name.text.trim(),
           if (v(_desc) != null) 'description': v(_desc),
-          if (v(_yape) != null) 'yapeNumber': v(_yape),
-          if (v(_plin) != null) 'plinNumber': v(_plin),
-          if (v(_wa) != null) 'whatsappNumber': v(_wa),
+          if (phone(_yape) != null) 'yapeNumber': phone(_yape),
+          if (phone(_plin) != null) 'plinNumber': phone(_plin),
+          if (phone(_wa) != null) 'whatsappNumber': phone(_wa),
           'pickupAddress': _offersPickup ? v(_pickup) : null,
-          'deliveryFee': _offersDelivery ? (v(_deliveryFee)?.replaceAll(',', '.') ?? '0') : null,
+          'deliveryFee': _offersDelivery ? (fee(_deliveryFee) ?? '0') : null,
           'deliveryArea': _offersDelivery ? v(_deliveryArea) : null,
-          'shippingFee': _offersShipping ? (v(_shippingFee)?.replaceAll(',', '.') ?? '0') : null,
+          'shippingFee': _offersShipping ? (fee(_shippingFee) ?? '0') : null,
         });
         nav.pop(true);
       });
@@ -1030,7 +1117,7 @@ class _StoreFormState extends State<StoreForm> with Busy {
           TextField(controller: _desc, maxLength: 300, maxLines: 2, decoration: const InputDecoration(labelText: 'Qué vendes (opcional)')),
           const SizedBox(height: 8),
           const Text('Cómo te pagan', style: TextStyle(fontWeight: FontWeight.w700)),
-          const Text('El dinero va directo a tu cuenta. LIVEZA no cobra por ti.', style: TextStyle(color: muted, fontSize: 13)),
+          const Text('El dinero va directo a tu cuenta. Tapza no cobra por ti.', style: TextStyle(color: muted, fontSize: 13)),
           const SizedBox(height: 12),
           TextField(controller: _yape, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Celular de Yape')),
           const SizedBox(height: 12),
@@ -1055,9 +1142,28 @@ class _StoreFormState extends State<StoreForm> with Busy {
             TextField(controller: _shippingFee, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Costo del envío (S/)', hintText: '0 = gratis')),
           errorLine(context),
           const SizedBox(height: 20),
-          submit('Guardar', _save),
+          submit(widget.store == null ? 'Abrir mi tienda' : 'Guardar', () async {
+            await _save();
+            // El error queda al final del formulario: también se avisa abajo, donde se ve con el teclado abierto.
+            if (context.mounted && error != null) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error!)));
+          }),
         ]),
       );
+}
+
+/// Combinaciones de los grupos de variantes, en el mismo orden que el servidor. Su etiqueta: valores unidos con " / ".
+List<List<String>> variantCombos(List<List<String>> groups) =>
+    groups.fold([<String>[]], (acc, g) => [for (final a in acc) for (final v in g) [...a, v]]);
+
+/// Un grupo de variantes mientras se edita: nombre (Color, Talla…), sus valores y el campo para agregar uno.
+class _Group {
+  _Group(String name, [List<String>? values]) : name = TextEditingController(text: name), values = values ?? [];
+  final TextEditingController name, input = TextEditingController();
+  final List<String> values;
+  void dispose() {
+    name.dispose();
+    input.dispose();
+  }
 }
 
 class ProductForm extends StatefulWidget {
@@ -1068,60 +1174,276 @@ class ProductForm extends StatefulWidget {
 }
 
 class _ProductFormState extends State<ProductForm> with Busy {
+  static const _maxPhotos = 6;
   late final _title = TextEditingController(text: '${widget.product?['title'] ?? ''}');
   late final _desc = TextEditingController(text: '${widget.product?['description'] ?? ''}');
   late final _price = TextEditingController(text: '${widget.product?['price'] ?? ''}');
   late final _stock = TextEditingController(text: '${widget.product?['stock'] ?? '1'}');
-  late final _options = TextEditingController(text: ((widget.product?['options'] as List?) ?? const []).join(', '));
   late bool _active = widget.product == null || widget.product!['status'] == 'ACTIVE';
-  List<XFile> _photos = [];
-
-  Future<void> _save() => run(() async {
-        final nav = Navigator.of(context);
-        final ids = await Future.wait(_photos.map((f) => api.uploadMedia('product', f.path)));
-        final body = {
-          'title': _title.text.trim(),
-          if (_desc.text.trim().isNotEmpty) 'description': _desc.text.trim(),
-          'price': _price.text.trim().replaceAll(',', '.'),
-          'stock': int.tryParse(_stock.text.trim()) ?? 0,
-          'options': _options.text.split(RegExp(r'[,\s]+')).where((s) => s.isNotEmpty).toList(),
-          'status': _active ? 'ACTIVE' : 'DRAFT',
-          if (ids.isNotEmpty) 'imagePublicIds': ids,
-        };
-        final p = widget.product;
-        await api.request(p == null ? 'POST' : 'PATCH', p == null ? '/products' : '/products/${p['id']}', body: body);
-        nav.pop(true);
-      });
+  // Fotos en orden (la primera es la portada): String = ya guardada, XFile = nueva.
+  late final List<Object> _photos = [...((widget.product?['images'] as List?) ?? const []).cast<String>()];
+  // Un producto viejo con tallas sueltas entra como el grupo "Talla".
+  late final List<_Group> _groups = [
+    for (final g in (widget.product?['variantGroups'] as List?) ?? const []) _Group('${g['name']}', (g['values'] as List).cast<String>().toList()),
+    if (widget.product?['variantGroups'] == null && ((widget.product?['options'] as List?) ?? const []).isNotEmpty)
+      _Group('Talla', (widget.product!['options'] as List).cast<String>().toList()),
+  ];
+  late final Map<String, TextEditingController> _stocks = {
+    for (final v in (widget.product?['variants'] as List?) ?? const []) '${v['label']}': TextEditingController(text: '${v['stock']}'),
+  };
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: Text(widget.product == null ? 'Nuevo producto' : 'Editar producto')),
-        body: ListView(padding: const EdgeInsets.all(20), children: [
-          OutlinedButton.icon(
-            icon: const Icon(Icons.add_photo_alternate_outlined),
-            label: Text(_photos.isEmpty ? (widget.product == null ? 'Agregar fotos' : 'Cambiar fotos') : '${_photos.length} foto(s) lista(s)'),
-            onPressed: () async {
-              final f = await ImagePicker().pickMultiImage(maxWidth: 1600, imageQuality: 85, limit: 6);
-              if (f.isNotEmpty) setState(() => _photos = f.take(6).toList());
-            },
-          ),
-          const SizedBox(height: 12),
-          TextField(controller: _title, maxLength: 80, decoration: const InputDecoration(labelText: 'Nombre')),
-          TextField(controller: _desc, maxLength: 1000, maxLines: 3, decoration: const InputDecoration(labelText: 'Descripción (opcional)')),
-          const SizedBox(height: 8),
-          Row(children: [
-            Expanded(child: TextField(controller: _price, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Precio (S/)'))),
-            const SizedBox(width: 12),
-            Expanded(child: TextField(controller: _stock, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Stock'))),
+  void dispose() {
+    for (final c in [_title, _desc, _price, _stock, ..._stocks.values]) {
+      c.dispose();
+    }
+    for (final g in _groups) {
+      g.dispose();
+    }
+    super.dispose();
+  }
+
+  List<_Group> get _filled => _groups.where((g) => g.values.isNotEmpty).toList();
+  List<String> get _labels => _filled.isEmpty ? const [] : variantCombos([for (final g in _filled) g.values]).map((c) => c.join(' / ')).toList();
+  TextEditingController _stockOf(String label) => _stocks.putIfAbsent(label, () => TextEditingController(text: '0'));
+  int get _total => _labels.fold(0, (n, l) => n + (int.tryParse(_stockOf(l).text) ?? 0));
+
+  Future<void> _addPhotos() async {
+    final room = _maxPhotos - _photos.length;
+    final picked = room == 1
+        ? [?await ImagePicker().pickImage(source: ImageSource.gallery, maxWidth: 1600, imageQuality: 85)]
+        : await ImagePicker().pickMultiImage(maxWidth: 1600, imageQuality: 85, limit: room);
+    if (picked.isNotEmpty) setState(() => _photos.addAll(picked.take(room)));
+  }
+
+  void _addValue(_Group g) {
+    final values = g.input.text.split(',').map((v) => v.trim()).where((v) => v.isNotEmpty && !g.values.contains(v));
+    setState(() {
+      g.values.addAll(values.take(12 - g.values.length));
+      g.input.clear();
+    });
+  }
+
+  Future<void> _save() async {
+    for (final g in _groups) {
+      if (g.input.text.trim().isNotEmpty) _addValue(g); // lo que quedó escrito sin tocar "Agregar"
+    }
+    if (_filled.any((g) => g.name.text.trim().isEmpty)) {
+      setState(() => error = 'Ponle nombre a cada variante, por ejemplo Color o Talla');
+      return;
+    }
+    if (_labels.length > 100) {
+      setState(() => error = 'Son ${_labels.length} combinaciones; el máximo es 100. Quita algún color o talla');
+      return;
+    }
+    await run(() async {
+      final nav = Navigator.of(context);
+      final photos = await Future.wait(_photos.map((x) async => x is XFile ? await api.uploadMedia('product', x.path) : x as String));
+      final labels = _labels;
+      final body = {
+        'title': _title.text.trim(),
+        if (_desc.text.trim().isNotEmpty) 'description': _desc.text.trim(),
+        'price': _price.text.trim().replaceAll(',', '.'),
+        'stock': labels.isEmpty ? int.tryParse(_stock.text.trim()) ?? 0 : _total,
+        'options': <String>[],
+        'variantGroups': [for (final g in _filled) {'name': g.name.text.trim(), 'values': g.values}],
+        if (labels.isNotEmpty) 'variants': [for (final l in labels) {'label': l, 'stock': int.tryParse(_stockOf(l).text.trim()) ?? 0}],
+        'photos': photos,
+        'status': _active ? 'ACTIVE' : 'DRAFT',
+      };
+      final p = widget.product;
+      await api.request(p == null ? 'POST' : 'PATCH', p == null ? '/products' : '/products/${p['id']}', body: body);
+      nav.pop(true);
+    });
+  }
+
+  Widget _photo(int i) {
+    final x = _photos[i];
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: Semantics(
+        button: true,
+        label: i == 0 ? 'Foto de portada' : 'Foto ${i + 1}. Toca para ponerla de portada',
+        child: GestureDetector(
+          onTap: i == 0 ? null : () => setState(() => _photos.insert(0, _photos.removeAt(i))),
+          child: Stack(children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(12),
+              child: SizedBox(
+                width: 84,
+                height: 108,
+                child: x is XFile ? Image.file(File(x.path), fit: BoxFit.cover, cacheWidth: 252) : netImage(x as String, decodeWidth: 84, fit: BoxFit.cover),
+              ),
+            ),
+            if (i == 0)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(vertical: 3),
+                  decoration: const BoxDecoration(color: fucsiaDark, borderRadius: BorderRadius.vertical(bottom: Radius.circular(12))),
+                  child: const Text('Portada', textAlign: TextAlign.center, style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w800)),
+                ),
+              ),
+            Positioned(
+              top: 2,
+              right: 2,
+              child: IconButton.filled(
+                tooltip: 'Quitar foto',
+                visualDensity: VisualDensity.compact,
+                style: IconButton.styleFrom(backgroundColor: Colors.black54, foregroundColor: Colors.white, minimumSize: const Size(28, 28), padding: EdgeInsets.zero),
+                iconSize: 16,
+                onPressed: () => setState(() => _photos.removeAt(i)),
+                icon: const Icon(Icons.close_rounded),
+              ),
+            ),
           ]),
-          const SizedBox(height: 12),
-          TextField(controller: _options, decoration: const InputDecoration(labelText: 'Tallas (opcional)', hintText: 'S, M, L')),
-          SwitchListTile(contentPadding: EdgeInsets.zero, value: _active, onChanged: (v) => setState(() => _active = v), title: const Text('Visible en mi tienda')),
-          errorLine(context),
-          const SizedBox(height: 12),
-          submit('Guardar', _save),
+        ),
+      ),
+    );
+  }
+
+  Widget _groupCard(_Group g) => Container(
+        margin: const EdgeInsets.only(bottom: 12),
+        padding: const EdgeInsets.fromLTRB(14, 6, 6, 12),
+        decoration: BoxDecoration(borderRadius: BorderRadius.circular(14), border: Border.all(color: line, width: 1.5)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Expanded(
+              child: TextField(
+                controller: g.name,
+                maxLength: 20,
+                textCapitalization: TextCapitalization.sentences,
+                style: const TextStyle(fontWeight: FontWeight.w700),
+                decoration: const InputDecoration(hintText: 'Nombre: Color, Talla, Modelo…', counterText: '', border: InputBorder.none, filled: false),
+              ),
+            ),
+            IconButton(tooltip: 'Quitar variante', icon: const Icon(Icons.delete_outline_rounded, color: muted), onPressed: () {
+              setState(() => _groups.remove(g));
+              WidgetsBinding.instance.addPostFrameCallback((_) => g.dispose()); // después de que su TextField se desmonte
+            }),
+          ]),
+          Wrap(spacing: 6, runSpacing: 6, children: [
+            for (final v in g.values) InputChip(label: Text(v), onDeleted: () => setState(() => g.values.remove(v)), deleteButtonTooltipMessage: 'Quitar $v'),
+          ]),
+          if (g.values.length < 12)
+            Padding(
+              padding: const EdgeInsets.only(top: 8, right: 8),
+              child: TextField(
+                controller: g.input,
+                maxLength: 20,
+                textCapitalization: TextCapitalization.sentences,
+                textInputAction: TextInputAction.done,
+                onSubmitted: (_) => _addValue(g),
+                decoration: InputDecoration(
+                  hintText: g.name.text.toLowerCase().contains('talla') ? 'S, M, L' : 'Rojo, Azul…',
+                  counterText: '',
+                  isDense: true,
+                  suffixIcon: TextButton(onPressed: () => _addValue(g), child: const Text('Agregar')),
+                ),
+              ),
+            ),
         ]),
       );
+
+  @override
+  Widget build(BuildContext context) {
+    final labels = _labels;
+    return Scaffold(
+      appBar: AppBar(title: Text(widget.product == null ? 'Nuevo producto' : 'Editar producto')),
+      body: ListView(keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag, padding: const EdgeInsets.all(20), children: [
+        Text('Fotos', style: display(18)),
+        const SizedBox(height: 8),
+        SizedBox(
+          height: 108,
+          child: ListView(scrollDirection: Axis.horizontal, children: [
+            for (var i = 0; i < _photos.length; i++) _photo(i),
+            if (_photos.length < _maxPhotos)
+              Semantics(
+                button: true,
+                label: 'Agregar fotos',
+                excludeSemantics: true,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: _addPhotos,
+                  child: Container(
+                    width: 84,
+                    decoration: BoxDecoration(borderRadius: BorderRadius.circular(12), border: Border.all(color: fucsiaDark, width: 1.5)),
+                    child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                      const Icon(Icons.add_photo_alternate_outlined, color: fucsiaDark),
+                      const SizedBox(height: 4),
+                      Text('${_photos.length}/$_maxPhotos', style: const TextStyle(color: fucsiaDark, fontWeight: FontWeight.w700, fontSize: 12)),
+                    ]),
+                  ),
+                ),
+              ),
+          ]),
+        ),
+        const SizedBox(height: 6),
+        Text(_photos.length < 2 ? 'Sube hasta 6: de frente, de espalda, de cerca, puesta…' : 'Toca una foto para ponerla de portada.',
+            style: const TextStyle(color: muted, fontSize: 12)),
+        const SizedBox(height: 16),
+        TextField(controller: _title, maxLength: 80, decoration: const InputDecoration(labelText: 'Nombre')),
+        TextField(controller: _desc, maxLength: 1000, maxLines: 3, decoration: const InputDecoration(labelText: 'Descripción (opcional)')),
+        const SizedBox(height: 8),
+        Row(children: [
+          Expanded(child: TextField(controller: _price, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Precio (S/)'))),
+          if (labels.isEmpty) ...[
+            const SizedBox(width: 12),
+            Expanded(child: TextField(controller: _stock, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Stock'))),
+          ],
+        ]),
+        const SizedBox(height: 20),
+        Text('Variantes', style: display(18)),
+        const Text('¿Viene en varios colores, tallas o modelos? Cada combinación lleva su propio stock.', style: TextStyle(color: muted, fontSize: 13)),
+        const SizedBox(height: 10),
+        for (final g in _groups) _groupCard(g),
+        if (_groups.length < 3)
+          Wrap(spacing: 8, children: [
+            for (final name in ['Color', 'Talla', 'Otra'])
+              if (!_groups.any((g) => g.name.text == name))
+                ActionChip(
+                  avatar: const Icon(Icons.add_rounded, size: 18),
+                  label: Text(name),
+                  onPressed: () => setState(() => _groups.add(_Group(name == 'Otra' ? '' : name))),
+                ),
+          ]),
+        if (labels.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          Row(children: [
+            Expanded(child: Text('Stock por combinación', style: display(16))),
+            Text('Total: $_total', style: const TextStyle(fontWeight: FontWeight.w700)),
+          ]),
+          const SizedBox(height: 4),
+          for (final l in labels)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Row(children: [
+                Expanded(child: Text(l, style: const TextStyle(fontSize: 15))),
+                SizedBox(
+                  width: 96,
+                  child: Semantics(
+                    label: 'Stock de $l',
+                    child: TextField(
+                      controller: _stockOf(l),
+                      keyboardType: TextInputType.number,
+                      textAlign: TextAlign.center,
+                      onChanged: (_) => setState(() {}),
+                      decoration: const InputDecoration(isDense: true, hintText: '0'),
+                    ),
+                  ),
+                ),
+              ]),
+            ),
+        ],
+        SwitchListTile(contentPadding: EdgeInsets.zero, value: _active, onChanged: (v) => setState(() => _active = v), title: const Text('Visible en mi tienda')),
+        errorLine(context),
+        const SizedBox(height: 12),
+        submit('Guardar', _save),
+      ]),
+    );
+  }
 }
 
 /// Pedido visto por la tienda: revisar el comprobante, confirmar o rechazar, y marcar entregado.

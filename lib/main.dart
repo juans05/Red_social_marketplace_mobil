@@ -16,8 +16,12 @@ class MainApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => MaterialApp(
-        title: 'LIVEZA',
+        title: 'Tapza',
         theme: buildTheme(Brightness.light),
+        // Enlace tapza://open/u/<usuario> (QR o enlace compartido): abre ese perfil.
+        onGenerateRoute: (s) => s.name != null && s.name!.startsWith('/u/') && s.name!.length > 3
+            ? MaterialPageRoute(builder: (_) => ProfileScreen(username: Uri.decodeComponent(s.name!.substring(3))))
+            : null,
         home: ValueListenableBuilder(
           valueListenable: api.user,
           builder: (_, user, _) => switch (user) {
@@ -102,7 +106,9 @@ class _AuthScreenState extends State<AuthScreen> with Busy {
             padding: const EdgeInsets.all(24),
             child: AutofillGroup(
               child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                Text('liveza', textAlign: TextAlign.center, style: display(40, weight: FontWeight.w800)),
+                const Center(child: TapzaMark(size: 72)),
+                const SizedBox(height: 8),
+                Text('tapza', textAlign: TextAlign.center, style: display(44, weight: FontWeight.w800)),
                 const Text('Videos, comunidades y compras en vivo', textAlign: TextAlign.center, style: TextStyle(color: muted)),
                 const SizedBox(height: 24),
                 if (_register) ...[

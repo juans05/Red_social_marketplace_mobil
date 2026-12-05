@@ -65,7 +65,7 @@ class _LivesButtonState extends State<LivesButton> {
             Stack(clipBehavior: Clip.none, alignment: Alignment.bottomCenter, children: [
               Container(
                 padding: const EdgeInsets.all(2.5),
-                decoration: BoxDecoration(shape: BoxShape.circle, color: switch (aud) { 'FRIENDS' => blue, 'CLOSE_FRIENDS' => green, _ => coral }),
+                decoration: BoxDecoration(shape: BoxShape.circle, color: switch (aud) { 'FRIENDS' => blue, 'CLOSE_FRIENDS' => green, _ => fucsia }),
                 child: Container(padding: const EdgeInsets.all(2), decoration: const BoxDecoration(shape: BoxShape.circle, color: Colors.white), child: Avatar(user: host, size: 56)),
               ),
               if (private) Positioned(top: -2, right: -2, child: AudienceBadge(audience: aud!)),
@@ -97,7 +97,7 @@ class _LivesButtonState extends State<LivesButton> {
               const Text('Nadie está en vivo en este momento', textAlign: TextAlign.center, style: TextStyle(color: muted)),
               const SizedBox(height: 16),
               FilledButton.icon(
-                style: FilledButton.styleFrom(backgroundColor: coral, foregroundColor: ink),
+                style: FilledButton.styleFrom(backgroundColor: fucsia, foregroundColor: ink),
                 icon: const Icon(Icons.sensors_rounded),
                 label: const Text('Hacer un LIVE'),
                 onPressed: () {
@@ -133,7 +133,7 @@ class _LivesButtonState extends State<LivesButton> {
               const SizedBox(width: 5),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                decoration: BoxDecoration(color: coral, borderRadius: BorderRadius.circular(6)),
+                decoration: BoxDecoration(color: fucsia, borderRadius: BorderRadius.circular(6)),
                 child: Text('$n', style: const TextStyle(color: ink, fontWeight: FontWeight.w800, fontSize: 11)),
               ),
             ],
@@ -353,7 +353,7 @@ mixin LiveRoom<T extends StatefulWidget> on State<T> {
     if (rest.isNegative) return const SizedBox.shrink();
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: BoxDecoration(color: coral, borderRadius: BorderRadius.circular(14)),
+      decoration: BoxDecoration(color: fucsia, borderRadius: BorderRadius.circular(14)),
       child: Row(children: [
         const Icon(Icons.bolt, color: ink),
         const SizedBox(width: 6),
@@ -549,7 +549,7 @@ class _LiveViewerScreenState extends State<LiveViewerScreen> with LiveRoom {
           onTap: onTap,
           customBorder: const CircleBorder(),
           child: _glass(
-            Badge(isLabelVisible: badge > 0, label: Text('$badge'), backgroundColor: coral, textColor: ink, child: Icon(icon, color: Colors.white)),
+            Badge(isLabelVisible: badge > 0, label: Text('$badge'), backgroundColor: fucsia, textColor: ink, child: Icon(icon, color: Colors.white)),
             padding: const EdgeInsets.all(12),
             radius: 999,
           ),
@@ -576,7 +576,7 @@ class _LiveViewerScreenState extends State<LiveViewerScreen> with LiveRoom {
           ]),
         ),
         FilledButton(
-          style: FilledButton.styleFrom(backgroundColor: coral, foregroundColor: ink, minimumSize: const Size(96, 44)),
+          style: FilledButton.styleFrom(backgroundColor: fucsia, foregroundColor: ink, minimumSize: const Size(96, 44)),
           onPressed: stock == 0 || api.user.value == null || ended ? null : () => _hold(p),
           child: const Text('Separar'),
         ),
@@ -640,7 +640,7 @@ class CatalogSheet extends StatelessWidget {
   final void Function(Json) onTap;
   final bool host;
 
-  static const _states = {'OFFER': ('Oferta', coral, ink), 'ON_SCREEN': ('En pantalla', ink, Colors.white), 'UPCOMING': ('Próximo', line, ink), 'SHOWN': ('Ya mostrado', line, muted)};
+  static const _states = {'OFFER': ('Oferta', fucsia, ink), 'ON_SCREEN': ('En pantalla', ink, Colors.white), 'UPCOMING': ('Próximo', line, ink), 'SHOWN': ('Ya mostrado', line, muted)};
 
   @override
   Widget build(BuildContext context) => SizedBox(
@@ -863,7 +863,7 @@ class _CreateScreenState extends State<CreateScreen> with Busy {
                   maxLength: 80,
                   onChanged: (_) => setState(() {}),
                   style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w600),
-                  cursorColor: coral,
+                  cursorColor: fucsia,
                   decoration: const InputDecoration(
                     hintText: 'Agrega un título',
                     hintStyle: TextStyle(color: Colors.white60, fontWeight: FontWeight.w500),
@@ -881,9 +881,9 @@ class _CreateScreenState extends State<CreateScreen> with Busy {
             const SizedBox(height: 6),
             FilledButton.icon(
               style: FilledButton.styleFrom(
-                backgroundColor: coral,
+                backgroundColor: fucsia,
                 foregroundColor: ink,
-                disabledBackgroundColor: coral.withValues(alpha: 0.4),
+                disabledBackgroundColor: fucsia.withValues(alpha: 0.4),
                 disabledForegroundColor: ink.withValues(alpha: 0.7),
                 minimumSize: const Size.fromHeight(54),
                 textStyle: display(18, color: ink),
@@ -916,7 +916,7 @@ class _CreateScreenState extends State<CreateScreen> with Busy {
                 decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: Colors.white, width: 5)),
                 child: const DecoratedBox(
                   decoration: BoxDecoration(
-                      shape: BoxShape.circle, gradient: LinearGradient(colors: [coral, Color(0xFFE11D48)], begin: Alignment.topLeft, end: Alignment.bottomRight)),
+                      shape: BoxShape.circle, gradient: LinearGradient(colors: [fucsia, Color(0xFFE11D48)], begin: Alignment.topLeft, end: Alignment.bottomRight)),
                 ),
               ),
             ),
@@ -946,7 +946,7 @@ class _CreateScreenState extends State<CreateScreen> with Busy {
             child: Column(mainAxisSize: MainAxisSize.min, children: [
               Text(label, style: TextStyle(color: selected ? Colors.white : Colors.white54, fontWeight: FontWeight.w800, fontSize: 15, letterSpacing: 0.6)),
               const SizedBox(height: 5),
-              Container(width: 5, height: 5, decoration: BoxDecoration(shape: BoxShape.circle, color: selected ? coral : Colors.transparent)),
+              Container(width: 5, height: 5, decoration: BoxDecoration(shape: BoxShape.circle, color: selected ? fucsia : Colors.transparent)),
             ]),
           ),
         ),
@@ -1039,7 +1039,7 @@ class _CreateScreenState extends State<CreateScreen> with Busy {
             Container(
               margin: const EdgeInsets.fromLTRB(16, 8, 16, 16),
               padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(color: cream, borderRadius: BorderRadius.circular(14)),
+              decoration: BoxDecoration(color: paper, borderRadius: BorderRadius.circular(14)),
               child: const Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Icon(Icons.info_outline_rounded, size: 22),
                 SizedBox(width: 10),
@@ -1312,7 +1312,7 @@ class _BroadcastScreenState extends State<BroadcastScreen> with LiveRoom {
                     const Spacer(),
                   const SizedBox(width: 8),
                   FilledButton(
-                    style: FilledButton.styleFrom(backgroundColor: coral, foregroundColor: ink, minimumSize: const Size(100, 52)),
+                    style: FilledButton.styleFrom(backgroundColor: fucsia, foregroundColor: ink, minimumSize: const Size(100, 52)),
                     onPressed: _end,
                     child: const Text('Terminar'),
                   ),
@@ -1367,7 +1367,7 @@ class _HostToolsState extends State<HostTools> with Busy, SingleTickerProviderSt
       child: SizedBox(
         height: MediaQuery.sizeOf(context).height * 0.75,
         child: Column(children: [
-          TabBar(controller: _tabs, labelColor: ink, indicatorColor: coral, tabs: const [Tab(text: 'Producto'), Tab(text: 'Oferta'), Tab(text: 'Trivia')]),
+          TabBar(controller: _tabs, labelColor: ink, indicatorColor: fucsia, tabs: const [Tab(text: 'Producto'), Tab(text: 'Oferta'), Tab(text: 'Trivia')]),
           errorLine(context),
           Expanded(
             child: TabBarView(controller: _tabs, children: [

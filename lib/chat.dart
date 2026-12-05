@@ -139,7 +139,7 @@ class _ChatsScreenState extends State<ChatsScreen> with Busy {
       body: RefreshIndicator(
         onRefresh: _load,
         child: ListView(children: [
-          if (chats == null && loading) const Padding(padding: EdgeInsets.all(40), child: Center(child: CircularProgressIndicator())),
+          if (chats == null && loading) const Padding(padding: EdgeInsets.all(40), child: Center(child: TapzaLoader())),
           Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: errorLine(context)),
           if (chats != null && chats.isEmpty)
             Padding(
@@ -179,7 +179,7 @@ class _ChatsScreenState extends State<ChatsScreen> with Busy {
         style: TextStyle(color: unread > 0 ? ink : muted, fontWeight: unread > 0 ? FontWeight.w600 : FontWeight.normal),
       ),
       trailing: unread > 0
-          ? Semantics(label: '$unread sin leer', child: Container(width: 12, height: 12, decoration: const BoxDecoration(color: coral, shape: BoxShape.circle)))
+          ? Semantics(label: '$unread sin leer', child: Container(width: 12, height: 12, decoration: const BoxDecoration(color: fucsia, shape: BoxShape.circle)))
           : null,
       onTap: other == null
           ? null
@@ -241,7 +241,7 @@ class _FriendPickerState extends State<_FriendPicker> {
               ),
             ),
           ),
-          if (list == null) const Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator()),
+          if (list == null) const Padding(padding: EdgeInsets.all(24), child: TapzaLoader()),
           if (list != null && list.isEmpty)
             Padding(
               padding: const EdgeInsets.all(24),
@@ -397,7 +397,7 @@ class _ChatScreenState extends State<ChatScreen> {
       body: Column(children: [
         Expanded(
           child: !_loaded
-              ? Center(child: _error == null ? const CircularProgressIndicator() : Text(_error!, style: const TextStyle(color: muted)))
+              ? Center(child: _error == null ? const TapzaLoader() : Text(_error!, style: const TextStyle(color: muted)))
               : _items.isEmpty
                   ? Center(
                       child: Padding(
@@ -407,7 +407,7 @@ class _ChatScreenState extends State<ChatScreen> {
                           const SizedBox(height: 12),
                           Text('${o['displayName']}', style: display(20)),
                           const SizedBox(height: 4),
-                          const Text('Son amigos en LIVEZA. ¡Salúdale!', style: TextStyle(color: muted)),
+                          const Text('Son amigos en Tapza. ¡Salúdale!', style: TextStyle(color: muted)),
                         ]),
                       ),
                     )
@@ -460,7 +460,7 @@ class _ChatScreenState extends State<ChatScreen> {
                 const SizedBox(width: 6),
                 IconButton.filled(
                   tooltip: 'Enviar',
-                  style: IconButton.styleFrom(backgroundColor: coral, foregroundColor: ink, disabledBackgroundColor: line),
+                  style: IconButton.styleFrom(backgroundColor: fucsia, foregroundColor: ink, disabledBackgroundColor: line),
                   onPressed: _text.text.trim().isEmpty || _sending ? null : _send,
                   icon: const Icon(Icons.send_rounded),
                 ),

@@ -31,7 +31,7 @@ class LevelAvatar extends StatelessWidget {
           bottom: -4,
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-            decoration: BoxDecoration(color: ink, borderRadius: BorderRadius.circular(999), border: Border.all(color: cream, width: 2)),
+            decoration: BoxDecoration(color: ink, borderRadius: BorderRadius.circular(999), border: Border.all(color: paper, width: 2)),
             child: Text('$level', semanticsLabel: 'Nivel $level', style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w800)),
           ),
         ),
@@ -81,7 +81,7 @@ class _CommunitiesScreenState extends State<CommunitiesScreen> with Busy {
               padding: const EdgeInsets.only(right: 12),
               child: IconButton.filled(
                 tooltip: 'Crear comunidad',
-                style: IconButton.styleFrom(backgroundColor: coral, foregroundColor: ink),
+                style: IconButton.styleFrom(backgroundColor: fucsia, foregroundColor: ink),
                 icon: const Icon(Icons.group_add_rounded),
                 onPressed: () async {
                   final c = await Navigator.of(context).push<Json>(MaterialPageRoute(builder: (_) => const CommunityForm()));
@@ -132,7 +132,7 @@ class _CommunitiesScreenState extends State<CommunitiesScreen> with Busy {
                   height: 56,
                   child: c['coverUrl'] == null
                       ? TopicTile(seed: '${c['id']}', name: '${c['name']}')
-                      : Image.network(c['coverUrl'] as String, fit: BoxFit.cover),
+                      : netImage(c['coverUrl'] as String, fit: BoxFit.cover),
                 ),
               ),
               const SizedBox(width: 12),
@@ -264,7 +264,7 @@ class _CommunityScreenState extends State<CommunityScreen> with Busy {
   @override
   Widget build(BuildContext context) {
     final c = _c;
-    if (c == null) return Scaffold(appBar: AppBar(), body: Center(child: loading ? const CircularProgressIndicator() : errorLine(context)));
+    if (c == null) return Scaffold(appBar: AppBar(), body: Center(child: loading ? const TapzaLoader() : errorLine(context)));
     final me = c['me'] as Json?;
     final staff = me != null && me['role'] != 'MEMBER';
     final inside = me != null && me['active'] != false; // miembro con acceso vigente
@@ -280,7 +280,7 @@ class _CommunityScreenState extends State<CommunityScreen> with Busy {
             if (owner && pendingPayments > 0)
               IconButton(
                 tooltip: 'Pagos por revisar, $pendingPayments',
-                icon: Badge(label: Text('$pendingPayments'), backgroundColor: coral, textColor: ink, child: const Icon(Icons.payments_outlined)),
+                icon: Badge(label: Text('$pendingPayments'), backgroundColor: fucsia, textColor: ink, child: const Icon(Icons.payments_outlined)),
                 onPressed: () => _menu('payments'),
               ),
             if (me != null)
@@ -303,7 +303,7 @@ class _CommunityScreenState extends State<CommunityScreen> with Busy {
                   tabAlignment: TabAlignment.start,
                   labelColor: ink,
                   unselectedLabelColor: muted,
-                  indicatorColor: coral,
+                  indicatorColor: fucsia,
                   tabs: [Tab(text: 'Comunidad'), Tab(text: 'Clases'), Tab(text: 'Calendario'), Tab(text: 'Ranking')],
                 ),
         ),
@@ -322,7 +322,7 @@ class _CommunityScreenState extends State<CommunityScreen> with Busy {
         body: !inside
             ? ListView(padding: const EdgeInsets.all(20), children: [
                 c['coverUrl'] != null
-                    ? ClipRRect(borderRadius: card, child: AspectRatio(aspectRatio: 2, child: Image.network(c['coverUrl'] as String, fit: BoxFit.cover)))
+                    ? ClipRRect(borderRadius: card, child: AspectRatio(aspectRatio: 2, child: netImage(c['coverUrl'] as String, fit: BoxFit.cover)))
                     : TopicTile(seed: '${c['id']}', name: '${c['name']}', size: 160, radius: 20, aspect: 2),
                 const SizedBox(height: 16),
                 Text('${c['name']}', style: display(26)),
@@ -469,13 +469,13 @@ class _PostsTabState extends State<_PostsTab> with Busy {
             Text('${p['title']}', style: display(17)),
             const SizedBox(height: 4),
             Text('${p['body']}', maxLines: 4, overflow: TextOverflow.ellipsis),
-            if (p['imageUrl'] != null) Padding(padding: const EdgeInsets.only(top: 10), child: ClipRRect(borderRadius: BorderRadius.circular(14), child: Image.network(p['imageUrl'] as String))),
+            if (p['imageUrl'] != null) Padding(padding: const EdgeInsets.only(top: 10), child: ClipRRect(borderRadius: BorderRadius.circular(14), child: netImage(p['imageUrl'] as String))),
             const SizedBox(height: 6),
             Row(children: [
               IconButton(
                 tooltip: p['likedByMe'] == true ? 'Quitar me gusta' : 'Me gusta',
                 onPressed: () => _like(p),
-                icon: Icon(p['likedByMe'] == true ? Icons.favorite : Icons.favorite_border, color: p['likedByMe'] == true ? coral : ink, size: 20),
+                icon: Icon(p['likedByMe'] == true ? Icons.favorite : Icons.favorite_border, color: p['likedByMe'] == true ? fucsia : ink, size: 20),
               ),
               Text('${p['likeCount']}'),
               const SizedBox(width: 12),
@@ -598,7 +598,7 @@ class _PostScreenState extends State<PostScreen> with Busy {
             Text('${p['title']}', style: display(22)),
             const SizedBox(height: 8),
             Text('${p['body']}', style: const TextStyle(height: 1.45)),
-            if (p['imageUrl'] != null) Padding(padding: const EdgeInsets.only(top: 12), child: ClipRRect(borderRadius: card, child: Image.network(p['imageUrl'] as String))),
+            if (p['imageUrl'] != null) Padding(padding: const EdgeInsets.only(top: 12), child: ClipRRect(borderRadius: card, child: netImage(p['imageUrl'] as String))),
             const Divider(height: 32),
             Text('Comentarios', style: display(17)),
             errorLine(context),
@@ -816,7 +816,7 @@ class _CourseScreenState extends State<CourseScreen> with Busy {
         if (widget.staff) IconButton(tooltip: 'Agregar lección', icon: const Icon(Icons.add), onPressed: _addLesson),
       ]),
       body: c == null
-          ? Center(child: loading ? const CircularProgressIndicator() : errorLine(context))
+          ? Center(child: loading ? const TapzaLoader() : errorLine(context))
           : ListView(padding: const EdgeInsets.all(16), children: [
               if (lesson?['video'] != null)
                 ClipRRect(
@@ -828,7 +828,7 @@ class _CourseScreenState extends State<CourseScreen> with Busy {
                               VideoPlayer(p),
                               if (!p.value.isPlaying) const Center(child: Icon(Icons.play_circle_fill, size: 64, color: Colors.white70)),
                             ]))
-                        : const ColoredBox(color: ink, child: Center(child: CircularProgressIndicator(color: Colors.white))),
+                        : const ColoredBox(color: ink, child: Center(child: TapzaLoader())),
                   ),
                 ),
               if (lesson != null) ...[
@@ -935,7 +935,7 @@ class _EventsTabState extends State<_EventsTab> with Busy {
                   Container(
                     width: 56,
                     padding: const EdgeInsets.symmetric(vertical: 8),
-                    decoration: BoxDecoration(color: e['kind'] == 'LIVE' ? const Color(0xFFFFF1EC) : cream, borderRadius: BorderRadius.circular(14)),
+                    decoration: BoxDecoration(color: e['kind'] == 'LIVE' ? const Color(0xFFFFF1EC) : paper, borderRadius: BorderRadius.circular(14)),
                     child: Column(children: [
                       Text('${DateTime.parse(e['startsAt'] as String).toLocal().day}', style: display(20)),
                       Text(_months[DateTime.parse(e['startsAt'] as String).toLocal().month - 1], style: const TextStyle(color: muted, fontSize: 12)),
@@ -991,7 +991,7 @@ class _RankingTabState extends State<_RankingTab> with Busy {
             leading: SizedBox(
               width: 72,
               child: Row(children: [
-                SizedBox(width: 24, child: Text('${r['rank']}', style: display(17, color: (r['rank'] as int) <= 3 ? coral : muted))),
+                SizedBox(width: 24, child: Text('${r['rank']}', style: display(17, color: (r['rank'] as int) <= 3 ? fucsiaDark : muted))),
                 LevelAvatar(user: r, level: r['level'] as int, size: 38),
               ]),
             ),

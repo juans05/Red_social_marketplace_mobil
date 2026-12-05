@@ -1,19 +1,25 @@
+import 'dart:math' as math;
+import 'dart:ui' show PlatformDispatcher;
+
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
-// Tokens del diseño aprobado (lienzo "Flujo completo"): crema, tinta y coral solo para EN VIVO y Separar.
-const cream = Color(0xFFFBF8F4); // fondo
-const ink = Color(0xFF1A1614); // texto y botones principales
-const muted = Color(0xFF756E68); // texto secundario (5.0:1 sobre crema)
-const line = Color(0xFFECE6DF); // bordes y separadores
-const coral = Color(0xFFFF5B35); // EN VIVO y Separar; con texto tinta (blanco sobre coral no pasa AA)
+// Paleta "Fucsia fiesta" de Tapza (lienzo de marca, 2026-12-05): blanco, tinta y fucsia para EN VIVO y Separar.
+const paper = Color(0xFFFFFFFF); // fondo
+const ink = Color(0xFF17121C); // texto y botones principales
+const muted = Color(0xFF6A6170); // texto secundario (5.9:1 sobre blanco)
+const line = Color(0xFFF0E5EC); // bordes y separadores
+const fucsia = Color(0xFFFF2D87); // EN VIVO y Separar; con texto tinta (4.9:1). Blanco sobre fucsia no pasa AA
+const fucsiaDark = Color(0xFFD6006A); // fucsia para letras sobre blanco, o fondo con texto blanco
+const amarillo = Color(0xFFFFD23F); // acento secundario: ofertas y premios, con texto tinta
 const green = Color(0xFF15803D); // tiempo de sobra, pagado
 const greenBg = Color(0xFFE4F5EA);
 const whatsapp = Color(0xFF1FAF5A);
 const danger = Color(0xFFD92D20);
 
 // Compatibilidad con pantallas anteriores.
-const brandCoral = coral;
+const brandCoral = fucsia;
 const brandPurple = ink;
 const brandLime = greenBg;
 const inkDark = ink;
@@ -27,9 +33,9 @@ ThemeData buildTheme(Brightness _) {
   final scheme = ColorScheme.fromSeed(seedColor: ink, brightness: Brightness.light).copyWith(
     primary: ink,
     onPrimary: Colors.white,
-    secondary: coral,
+    secondary: fucsia,
     onSecondary: ink,
-    surface: cream,
+    surface: paper,
     onSurface: ink,
     outline: line,
     error: danger,
@@ -39,14 +45,14 @@ ThemeData buildTheme(Brightness _) {
   return ThemeData(
     useMaterial3: true,
     colorScheme: scheme,
-    scaffoldBackgroundColor: cream,
+    scaffoldBackgroundColor: paper,
     textTheme: text.copyWith(
       headlineMedium: display(28),
       headlineSmall: display(24),
       titleLarge: display(20),
     ),
     appBarTheme: AppBarTheme(
-      backgroundColor: cream,
+      backgroundColor: paper,
       foregroundColor: ink,
       elevation: 0,
       scrolledUnderElevation: 0,
@@ -100,9 +106,9 @@ ThemeData buildTheme(Brightness _) {
           fontSize: 11, fontWeight: s.contains(WidgetState.selected) ? FontWeight.w700 : FontWeight.w600, color: s.contains(WidgetState.selected) ? ink : muted)),
       iconTheme: WidgetStateProperty.resolveWith((s) => IconThemeData(color: s.contains(WidgetState.selected) ? ink : muted)),
     ),
-    bottomSheetTheme: const BottomSheetThemeData(backgroundColor: cream, showDragHandle: true),
+    bottomSheetTheme: const BottomSheetThemeData(backgroundColor: paper, showDragHandle: true),
     popupMenuTheme: const PopupMenuThemeData(color: Colors.white, surfaceTintColor: Colors.transparent),
-    dialogTheme: const DialogThemeData(backgroundColor: cream, surfaceTintColor: Colors.transparent),
+    dialogTheme: const DialogThemeData(backgroundColor: paper, surfaceTintColor: Colors.transparent),
     snackBarTheme: const SnackBarThemeData(behavior: SnackBarBehavior.floating, backgroundColor: ink),
   );
 }
@@ -127,20 +133,20 @@ class AudienceBadge extends StatelessWidget {
     return Container(
       width: size,
       height: size,
-      decoration: BoxDecoration(color: color, shape: BoxShape.circle, border: Border.all(color: cream, width: 2)),
+      decoration: BoxDecoration(color: color, shape: BoxShape.circle, border: Border.all(color: paper, width: 2)),
       child: Icon(icon, color: Colors.white, size: size * 0.6),
     );
   }
 }
 
-/// Etiqueta "EN VIVO" coral con texto tinta (contraste AA).
+/// Etiqueta "EN VIVO" fucsia con texto tinta (contraste AA).
 class LiveBadge extends StatelessWidget {
   const LiveBadge({super.key, this.small = false});
   final bool small;
   @override
   Widget build(BuildContext context) => Container(
         padding: EdgeInsets.symmetric(horizontal: small ? 6 : 8, vertical: small ? 2 : 4),
-        decoration: BoxDecoration(color: coral, borderRadius: BorderRadius.circular(6)),
+        decoration: BoxDecoration(color: fucsia, borderRadius: BorderRadius.circular(6)),
         child: Text('EN VIVO', style: GoogleFonts.inter(fontSize: small ? 10 : 11, fontWeight: FontWeight.w800, color: ink, letterSpacing: 0.4)),
       );
 }
@@ -187,7 +193,7 @@ class Avatar extends StatelessWidget {
           dimension: size,
           child: url == null
               ? icon
-              : Image.network(url, fit: BoxFit.cover, errorBuilder: (_, _, _) => icon, loadingBuilder: (_, w, p) => p == null ? w : icon),
+              : netImage(url, decodeWidth: size, fit: BoxFit.cover, fallback: icon, loading: icon),
         ),
       ),
     );
@@ -230,4 +236,102 @@ class TopicTile extends StatelessWidget {
 String soles(Object? amount) {
   final v = double.tryParse('$amount') ?? 0;
   return 'S/ ${v.toStringAsFixed(2)}';
+}
+
+/// Foto de internet guardada en el teléfono: al reabrir la app no se vuelve a descargar.
+/// Con [decodeWidth] (ancho en pantalla) se decodifica a ese tamaño y no a la resolución original:
+/// mucho menos memoria en listas y cuadrículas, sobre todo en teléfonos sencillos.
+/// No usar para comprobantes de pago ni moderación: esos no deben quedar guardados en el teléfono.
+Widget netImage(String url, {double? decodeWidth, double? height, BoxFit? fit, Widget? fallback, Widget? loading}) {
+  final px = decodeWidth != null && decodeWidth.isFinite ? (decodeWidth * PlatformDispatcher.instance.views.first.devicePixelRatio).round() : null;
+  return Image(
+    image: ResizeImage.resizeIfNeeded(px, null, CachedNetworkImageProvider(url)),
+    height: height,
+    fit: fit,
+    errorBuilder: (_, _, _) => fallback ?? const SizedBox(),
+    loadingBuilder: loading == null ? null : (_, w, p) => p == null ? w : loading,
+  );
+}
+
+/// Símbolo de Tapza ("Toque"): la yema del dedo y tres destellos, como un toque en la pantalla.
+/// Ícono de app: cuadro fucsia, punto blanco y destellos amarillos.
+class TapzaMark extends StatelessWidget {
+  const TapzaMark({super.key, this.size = 64});
+  final double size;
+  @override
+  Widget build(BuildContext context) => Semantics(
+        label: 'Tapza',
+        image: true,
+        child: Container(
+          width: size,
+          height: size,
+          decoration: BoxDecoration(color: fucsia, borderRadius: BorderRadius.circular(size * 0.25)),
+          child: CustomPaint(painter: TapzaMarkPainter(dot: Colors.white, ray: amarillo, scale: 0.85)),
+        ),
+      );
+}
+
+/// Carga con la marca: el punto se hunde como un toque y salen los destellos, en bucle.
+/// Con "reducir movimiento" activado en el teléfono se muestra quieto.
+class TapzaLoader extends StatefulWidget {
+  const TapzaLoader({super.key, this.size = 56, this.color = fucsia});
+  final double size;
+  final Color color;
+  @override
+  State<TapzaLoader> createState() => _TapzaLoaderState();
+}
+
+class _TapzaLoaderState extends State<TapzaLoader> with SingleTickerProviderStateMixin {
+  late final _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1200))..repeat();
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final still = MediaQuery.of(context).disableAnimations;
+    return Semantics(
+      label: 'Cargando',
+      child: SizedBox.square(
+        dimension: widget.size,
+        child: AnimatedBuilder(
+          animation: _c,
+          builder: (_, _) => CustomPaint(painter: TapzaMarkPainter(dot: widget.color, ray: widget.color, t: still ? null : _c.value)),
+        ),
+      ),
+    );
+  }
+}
+
+/// Dibujo del símbolo en una grilla de 120 × 120. [t] (0 a 1) anima el toque; null = quieto.
+class TapzaMarkPainter extends CustomPainter {
+  TapzaMarkPainter({required this.dot, required this.ray, this.scale = 1, this.t});
+  final Color dot, ray;
+  final double scale;
+  final double? t;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final u = size.width / 120 * scale, o = (size.width - 120 * u) / 2, t = this.t;
+    final center = Offset(o + 76 * u, o + 76 * u);
+    // 0 a 0.4: el punto se hunde y vuelve. Luego cada destello aparece y se apaga, uno tras otro.
+    final press = t == null ? 1.0 : 1 - 0.18 * math.sin((t / 0.4).clamp(0.0, 1.0) * math.pi);
+    canvas.drawCircle(center, 18 * u * press, Paint()..color = dot);
+    final paint = Paint()
+      ..strokeWidth = 9 * u
+      ..strokeCap = StrokeCap.round;
+    for (var i = 0; i < 3; i++) {
+      final k = t == null ? 1.0 : (1 - (t - 0.35 - 0.12 * i).abs() / 0.3).clamp(0.0, 1.0);
+      if (k == 0) continue;
+      final a = math.pi * (1 + i / 4), d = Offset(math.cos(a), math.sin(a)); // izquierda, arriba-izquierda, arriba
+      final push = t == null ? 0.0 : (1 - k) * 6; // al apagarse se aleja un poco
+      canvas.drawLine(center + d * (30 + push) * u, center + d * (46 + push) * u, paint..color = ray.withValues(alpha: k));
+    }
+  }
+
+  @override
+  bool shouldRepaint(TapzaMarkPainter old) => old.t != t || old.dot != dot || old.ray != ray;
 }

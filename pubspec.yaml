@@ -7,6 +7,7 @@ environment:
   sdk: ^3.11.4
 
 dependencies:
+  cached_network_image: ^3.4.1
   flutter:
     sdk: flutter
   flutter_secure_storage: ^11.2.0
@@ -14,6 +15,8 @@ dependencies:
   http: ^1.6.0
   image_picker: ^1.2.4
   livekit_client: ^2.14.0
+  qr_flutter: ^4.1.0
+  share_plus: ^13.3.1
   socket_io_client: ^3.1.6
   url_launcher: ^6.3.3
   video_player: ^2.11.1

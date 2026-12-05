@@ -45,4 +45,53 @@ void main() {
     expect(clock(const Duration(seconds: -1)), '0:00');
     expect(left(DateTime.now().subtract(const Duration(seconds: 1))), 'vencido');
   });
+
+  testWidgets('variants: a sold-out color/size is crossed out and cannot be added, the rest can', (t) async {
+    await t.binding.setSurfaceSize(const Size(500, 1400));
+    addTearDown(() => t.binding.setSurfaceSize(null));
+    final polo = {
+      'id': 'p2', 'title': 'Polo', 'price': '39.90', 'stock': 3, 'images': [], 'options': ['Rojo / S', 'Rojo / M', 'Azul / S', 'Azul / M'],
+      'variantGroups': [{'name': 'Color', 'values': ['Rojo', 'Azul']}, {'name': 'Talla', 'values': ['S', 'M']}],
+      'variants': [{'label': 'Rojo / S', 'stock': 1}, {'label': 'Rojo / M', 'stock': 0}, {'label': 'Azul / S', 'stock': 0}, {'label': 'Azul / M', 'stock': 2}],
+    };
+    await t.pumpWidget(MaterialApp(home: Builder(builder: (c) => TextButton(onPressed: () => showHoldSheet(c, polo), child: const Text('abrir')))));
+    await t.tap(find.text('abrir'));
+    await t.pumpAndSettle();
+    FilledButton add() => t.widget<FilledButton>(find.widgetWithText(FilledButton, 'Agregar al carrito'));
+    await t.tap(find.text('Rojo'));
+    await t.pump();
+    expect(add().onPressed, isNull); // falta la talla
+    Text m() => t.widget<Text>(find.text('M'));
+    expect(m().style?.decoration, TextDecoration.lineThrough);
+    await t.tap(find.text('M'));
+    await t.pump();
+    expect(find.text('Agotado en Rojo / M'), findsOneWidget);
+    expect(add().onPressed, isNull);
+    await t.tap(find.text('S'));
+    await t.pump();
+    expect(find.text('Quedan 1 en Rojo / S'), findsOneWidget);
+    expect(add().onPressed, isNotNull);
+  });
+
+  testWidgets('product form: color × size makes a stock row per combination', (t) async {
+    await t.binding.setSurfaceSize(const Size(500, 2000));
+    addTearDown(() => t.binding.setSurfaceSize(null));
+    await t.pumpWidget(const MaterialApp(home: ProductForm()));
+    expect(find.widgetWithText(TextField, 'Stock'), findsOneWidget);
+    await t.tap(find.text('Color'));
+    await t.pump();
+    await t.enterText(find.widgetWithText(TextField, 'Rojo, Azul…'), 'Rojo, Azul');
+    await t.testTextInput.receiveAction(TextInputAction.done);
+    await t.pump();
+    await t.tap(find.text('Talla'));
+    await t.pump();
+    await t.enterText(find.widgetWithText(TextField, 'S, M, L'), 'S,M');
+    await t.testTextInput.receiveAction(TextInputAction.done);
+    await t.pump();
+    for (final l in ['Rojo / S', 'Rojo / M', 'Azul / S', 'Azul / M']) {
+      expect(find.text(l), findsOneWidget);
+    }
+    expect(find.widgetWithText(TextField, 'Stock'), findsNothing); // el total sale de las combinaciones
+    expect(variantCombos([['a', 'b'], ['1']]), [['a', '1'], ['b', '1']]);
+  });
 }

@@ -1,4 +1,4 @@
-package com.liveza.liveza_mobile
+package com.tapza.app
 
 import io.flutter.embedding.android.FlutterActivity
 

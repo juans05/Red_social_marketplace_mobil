@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:qr_flutter/qr_flutter.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:video_player/video_player.dart';
 import 'api.dart';
 import 'chat.dart';
@@ -76,7 +79,7 @@ class _ShellState extends State<Shell> {
                       builder: (_, n, _) => Badge(
                         isLabelVisible: n > 0,
                         label: Text('$n'),
-                        backgroundColor: coral,
+                        backgroundColor: fucsia,
                         textColor: ink,
                         child: const Icon(Icons.chat_bubble_outline_rounded, size: 27),
                       ),
@@ -129,7 +132,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final fg = shorts ? Colors.white : ink, dim = shorts ? Colors.white70 : muted;
     const shadow = [Shadow(blurRadius: 6, color: Colors.black45)];
     return Scaffold(
-      backgroundColor: shorts ? Colors.black : cream,
+      backgroundColor: shorts ? Colors.black : paper,
       body: Stack(children: [
         Positioned.fill(
           child: IndexedStack(index: _tab, children: [
@@ -188,7 +191,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   icon: Badge(
                     isLabelVisible: n > 0,
                     label: Text('$n'),
-                    backgroundColor: coral,
+                    backgroundColor: fucsia,
                     textColor: ink,
                     child: Icon(Icons.shopping_bag_outlined, color: fg, size: 27, shadows: shorts ? shadow : null),
                   ),
@@ -341,7 +344,7 @@ class _VideoFeedState extends State<VideoFeed> {
     if (_items.isEmpty) {
       return Center(
         child: _loading
-            ? const CircularProgressIndicator(color: Colors.white)
+            ? const TapzaLoader()
             : Padding(
                 padding: const EdgeInsets.all(32),
                 child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -519,7 +522,7 @@ class _VideoPageState extends State<VideoPage> {
         if (c != null && c.value.isInitialized)
           FittedBox(fit: BoxFit.cover, clipBehavior: Clip.hardEdge, child: SizedBox(width: c.value.size.width, height: c.value.size.height, child: VideoPlayer(c)))
         else if (thumb != null)
-          Image.network(thumb, fit: BoxFit.cover, errorBuilder: (_, _, _) => const SizedBox()),
+          netImage(thumb, fit: BoxFit.cover),
         if (c != null && c.value.isInitialized && !c.value.isPlaying)
           const Center(child: Icon(Icons.play_arrow_rounded, size: 80, color: Colors.white70, semanticLabel: 'En pausa')),
         const IgnorePointer(
@@ -549,7 +552,7 @@ class _VideoPageState extends State<VideoPage> {
               ),
               const SizedBox(height: 10),
               rail(_liked ? Icons.favorite_rounded : Icons.favorite_border_rounded, compact(_likes), api.user.value == null ? null : _toggleLike,
-                  color: _liked ? coral : Colors.white, tooltip: _liked ? 'Quitar me gusta, $_likes' : 'Me gusta, $_likes'),
+                  color: _liked ? fucsia : Colors.white, tooltip: _liked ? 'Quitar me gusta, $_likes' : 'Me gusta, $_likes'),
               rail(Icons.mode_comment_rounded, compact(_comments), _openComments, tooltip: 'Comentarios, $_comments'),
               rail(Icons.more_horiz_rounded, '', _more, tooltip: 'Más opciones'),
             ]),
@@ -695,7 +698,7 @@ class VideoGrid extends StatelessWidget {
               onTap: () => openVideos(context, videos, i),
               onLongPress: onLongPress == null ? null : () => onLongPress!(v),
               child: Stack(fit: StackFit.expand, children: [
-                _thumb(v),
+                _thumb(v, MediaQuery.sizeOf(context).width / 3), // cuadrícula de 3
                 const Align(alignment: Alignment.topRight, child: Padding(padding: EdgeInsets.all(6), child: Icon(Icons.slow_motion_video_rounded, size: 18, color: Colors.white, shadows: [Shadow(blurRadius: 4)]))),
                 if (badge?.call(v) case final b?) Positioned(left: 4, top: 4, child: b),
                 Positioned(
@@ -848,6 +851,7 @@ class ProfileScreen extends StatefulWidget {
 class _ProfileScreenState extends State<ProfileScreen> with Busy {
   Json? _p;
   List<Json> _videos = [];
+  int _tab = 0;
 
   @override
   void initState() {
@@ -869,6 +873,7 @@ class _ProfileScreenState extends State<ProfileScreen> with Busy {
       });
 
   Future<void> _block(String? kind) async {
+    if (kind == 'SHARE') return showShareProfile(context, _p!);
     if (kind == 'CLOSE') {
       final on = _p!['isCloseFriend'] != true;
       return run(() async {
@@ -906,21 +911,24 @@ class _ProfileScreenState extends State<ProfileScreen> with Busy {
     final p = _p;
     return Scaffold(
       appBar: AppBar(title: Text('@${widget.username}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)), actions: [
-        if (p != null && api.user.value != null)
+        if (p != null)
           PopupMenuButton<String?>(
             tooltip: 'Más opciones',
             onSelected: _block,
             itemBuilder: (_) => [
+              const PopupMenuItem(value: 'SHARE', child: Text('Compartir perfil')),
+              if (api.user.value != null) ...[
               if (p['isFriend'] == true)
                 PopupMenuItem(value: 'CLOSE', child: Text(p['isCloseFriend'] == true ? 'Quitar de súper amigos' : 'Agregar a súper amigos')),
               ...p['blockedAs'] == null
                   ? const [PopupMenuItem(value: 'MUTE', child: Text('Silenciar')), PopupMenuItem(value: 'BLOCK', child: Text('Bloquear'))]
                   : [PopupMenuItem(value: null, child: Text(p['blockedAs'] == 'BLOCK' ? 'Desbloquear' : 'Dejar de silenciar'))],
+              ],
             ],
           ),
       ]),
       body: p == null
-          ? Center(child: loading ? const CircularProgressIndicator() : errorLine(context))
+          ? Center(child: loading ? const TapzaLoader() : errorLine(context))
           : RefreshIndicator(
               onRefresh: _load,
               child: ListView(children: [
@@ -938,7 +946,39 @@ class _ProfileScreenState extends State<ProfileScreen> with Busy {
                 if (api.user.value != null && p['blockedAs'] != 'BLOCK')
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-                    child: p['isFollowing'] == true
+                    child: Row(children: [
+                      Expanded(child: _followRow(p)),
+                      if ((p['store'] as Json?)?['whatsappNumber'] != null) ...[
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            style: _compactButton,
+                            onPressed: () => openWhatsApp(context, (p['store'] as Json)['whatsappNumber'] as String, 'Hola, te vi en Tapza 👋'),
+                            icon: const Icon(Icons.call_outlined, size: 20),
+                            label: const Text('WhatsApp'),
+                          ),
+                        ),
+                      ],
+                    ]),
+                  ),
+                if (p['store'] != null)
+                  ProfileTabs(
+                    selected: _tab,
+                    onSelect: (i) => setState(() => _tab = i),
+                    tabs: const [(Icons.grid_on_rounded, 'Shorts', 0), (Icons.storefront_outlined, 'Tienda', 0)],
+                  ),
+                if (_tab == 1 && p['store'] != null)
+                  StoreProducts(store: p['store'] as Json)
+                else ...[
+                  if (_videos.isEmpty) const Padding(padding: EdgeInsets.all(32), child: Text('Sin shorts publicados', textAlign: TextAlign.center)),
+                  VideoGrid(videos: _videos),
+                ],
+              ]),
+            ),
+    );
+  }
+
+  Widget _followRow(Json p) => p['isFollowing'] == true
                         ? Row(children: [
                             Expanded(
                               child: OutlinedButton.icon(
@@ -960,14 +1000,7 @@ class _ProfileScreenState extends State<ProfileScreen> with Busy {
                               ),
                             ],
                           ])
-                        : submit(p['followsMe'] == true ? 'Seguir también' : 'Seguir', _follow),
-                  ),
-                if (_videos.isEmpty) const Padding(padding: EdgeInsets.all(32), child: Text('Sin shorts publicados', textAlign: TextAlign.center)),
-                VideoGrid(videos: _videos),
-              ]),
-            ),
-    );
-  }
+      : submit(p['followsMe'] == true ? 'Seguir también' : 'Seguir', _follow);
 }
 
 /// Cabecera de perfil: foto a la izquierda, cifras a la derecha, nombre y biografía debajo.
@@ -1004,10 +1037,10 @@ class ProfileHeader extends StatelessWidget {
               child: Stack(clipBehavior: Clip.none, children: [
                 Container(
                   padding: const EdgeInsets.all(3),
-                  decoration: const BoxDecoration(shape: BoxShape.circle, gradient: LinearGradient(colors: [coral, Color(0xFFE11D48), Color(0xFF7C3AED)])),
+                  decoration: const BoxDecoration(shape: BoxShape.circle, gradient: LinearGradient(colors: [fucsia, Color(0xFFE11D48), Color(0xFF7C3AED)])),
                   child: Container(
                     padding: const EdgeInsets.all(2),
-                    decoration: const BoxDecoration(shape: BoxShape.circle, color: cream),
+                    decoration: const BoxDecoration(shape: BoxShape.circle, color: paper),
                     child: Avatar(user: p, size: 68),
                   ),
                 ),
@@ -1016,7 +1049,7 @@ class ProfileHeader extends StatelessWidget {
                     right: 0,
                     bottom: 0,
                     child: Container(
-                      decoration: BoxDecoration(color: ink, shape: BoxShape.circle, border: Border.all(color: cream, width: 2)),
+                      decoration: BoxDecoration(color: ink, shape: BoxShape.circle, border: Border.all(color: paper, width: 2)),
                       padding: const EdgeInsets.all(2),
                       child: const Icon(Icons.add_rounded, color: Colors.white, size: 20),
                     ),
@@ -1037,6 +1070,21 @@ class ProfileHeader extends StatelessWidget {
           ),
         ]),
         if ((p['bio'] as String?)?.isNotEmpty ?? false) Padding(padding: const EdgeInsets.only(top: 12), child: Text(p['bio'] as String, style: const TextStyle(fontSize: 14, height: 1.35))),
+        if ((p['website'] as String?)?.isNotEmpty ?? false)
+          InkWell(
+            onTap: () => launchUrl(Uri.parse(RegExp(r'^https?://').hasMatch(p['website'] as String) ? p['website'] as String : 'https://${p['website']}'), mode: LaunchMode.externalApplication),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Row(children: [
+                const Icon(Icons.link_rounded, size: 18, color: fucsiaDark),
+                const SizedBox(width: 4),
+                Flexible(
+                  child: Text((p['website'] as String).replaceFirst(RegExp(r'^https?://(www\.)?'), ''),
+                      maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: fucsiaDark, fontWeight: FontWeight.w700)),
+                ),
+              ]),
+            ),
+          ),
       ]),
     );
   }
@@ -1072,7 +1120,7 @@ class _MyProfileScreenState extends State<MyProfileScreen> with Busy {
 
   Future<void> _load() => run(() async {
         final r = await Future.wait([
-          api.request('GET', '/users/${Uri.encodeComponent(widget.user['username'] as String)}'),
+          api.request('GET', '/users/${Uri.encodeComponent((api.user.value?['username'] ?? widget.user['username']) as String)}'),
           api.request('GET', '/videos/mine'),
           api.request('GET', '/users/me/notifications'),
         ]);
@@ -1093,28 +1141,10 @@ class _MyProfileScreenState extends State<MyProfileScreen> with Busy {
   }
 
   Future<void> _edit() async {
-    final name = TextEditingController(text: '${_profile?['displayName'] ?? ''}');
-    final bio = TextEditingController(text: '${_profile?['bio'] ?? ''}');
-    final save = await showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: const Text('Editar perfil'),
-        content: Column(mainAxisSize: MainAxisSize.min, children: [
-          TextField(controller: name, maxLength: 50, decoration: const InputDecoration(labelText: 'Nombre')),
-          TextField(controller: bio, maxLength: 300, maxLines: 3, decoration: const InputDecoration(labelText: 'Biografía')),
-        ]),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancelar')),
-          TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Guardar')),
-        ],
-      ),
+    await Navigator.of(context).push<bool>(
+      MaterialPageRoute(builder: (_) => EditProfileScreen(profile: {...widget.user, ...?api.user.value, ...?_profile}, onChangePhoto: _changeAvatar)),
     );
-    if (save != true) return;
-    await run(() async {
-      final u = await api.request('PATCH', '/users/me', body: {'displayName': name.text.trim(), 'bio': bio.text.trim()}) as Json;
-      api.user.value = {...?api.user.value, ...u};
-      await _load();
-    });
+    if (mounted) await _load(); // también sin Guardar: la foto se guarda al momento de elegirla
   }
 
   Future<void> _delete(Json v) async {
@@ -1145,18 +1175,15 @@ class _MyProfileScreenState extends State<MyProfileScreen> with Busy {
             foregroundColor: ink,
             minimumSize: const Size.fromHeight(40),
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-            textStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            textStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
           ),
           onPressed: onPressed,
-          child: Text(label),
+          child: FittedBox(fit: BoxFit.scaleDown, child: Text(label, maxLines: 1, softWrap: false)),
         ),
       );
 
-  Future<void> _share() async {
-    final u = _profile?['username'] ?? widget.user['username'];
-    await Clipboard.setData(ClipboardData(text: 'Sígueme en LIVEZA: @$u'));
-    if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Copiado. Pégalo donde quieras compartirlo')));
-  }
+  void _share() => showShareProfile(context, {...widget.user, ...?_profile});
 
   Future<void> _videoOptions(Json v) => showModalBottomSheet<void>(
         context: context,
@@ -1180,6 +1207,7 @@ class _MyProfileScreenState extends State<MyProfileScreen> with Busy {
     final published = _videos.where((v) => v['status'] == 'READY').toList();
     final review = _videos.where((v) => v['status'] != 'READY').toList();
     final views = published.fold<int>(0, (s, v) => s + ((v['viewCount'] as num?)?.toInt() ?? 0));
+    final store = _profile?['store'] as Json?;
     return Scaffold(
       appBar: AppBar(
         leading: IconButton(tooltip: 'Crear', icon: const Icon(Icons.add_box_outlined, size: 28), onPressed: () => showCreateSheet(context)),
@@ -1188,7 +1216,7 @@ class _MyProfileScreenState extends State<MyProfileScreen> with Busy {
         actions: [
           IconButton(
             tooltip: _unread > 0 ? 'Notificaciones, $_unread sin leer' : 'Notificaciones',
-            icon: Badge(isLabelVisible: _unread > 0, label: Text('$_unread'), backgroundColor: coral, textColor: ink, child: const Icon(Icons.favorite_border_rounded, size: 27)),
+            icon: Badge(isLabelVisible: _unread > 0, label: Text('$_unread'), backgroundColor: fucsia, textColor: ink, child: const Icon(Icons.favorite_border_rounded, size: 27)),
             onPressed: () async {
               await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const NotificationsScreen()));
               _load();
@@ -1220,7 +1248,7 @@ class _MyProfileScreenState extends State<MyProfileScreen> with Busy {
                   child: Row(children: [
                     Expanded(
                       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Text(seller ? 'Mi tienda' : 'Vender en LIVEZA', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                        Text(seller ? 'Mi tienda' : 'Vender en Tapza', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
                         const SizedBox(height: 2),
                         Text(seller ? '$views vistas en tus videos publicados' : 'Abre tu tienda y vende siempre o en vivo', style: const TextStyle(color: muted)),
                       ]),
@@ -1239,43 +1267,28 @@ class _MyProfileScreenState extends State<MyProfileScreen> with Busy {
               _grey('Compartir perfil', _share),
             ]),
           ),
-          Row(children: [
-            for (final (i, icon, label) in [(0, Icons.grid_on_rounded, 'Shorts'), (1, Icons.hourglass_top_rounded, 'En revisión')])
-              Expanded(
-                child: Semantics(
-                  selected: _tab == i,
-                  button: true,
-                  label: label,
-                  excludeSemantics: true,
-                  child: InkWell(
-                    onTap: () => setState(() => _tab = i),
-                    child: Container(
-                      height: 48,
-                      decoration: BoxDecoration(border: Border(bottom: BorderSide(color: _tab == i ? ink : line, width: _tab == i ? 2 : 1))),
-                      child: Badge(
-                        isLabelVisible: i == 1 && review.isNotEmpty,
-                        label: Text('${review.length}'),
-                        backgroundColor: coral,
-                        textColor: ink,
-                        alignment: const AlignmentDirectional(0.25, -0.6),
-                        child: Center(child: Icon(icon, size: 26, color: _tab == i ? ink : muted)),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-          ]),
+          ProfileTabs(
+            selected: _tab,
+            onSelect: (i) => setState(() => _tab = i),
+            tabs: [
+              (Icons.grid_on_rounded, 'Shorts', 0),
+              (Icons.hourglass_top_rounded, 'En revisión', review.length),
+              if (store != null) (Icons.storefront_outlined, 'Tienda', 0),
+            ],
+          ),
           if (_tab == 0) ...[
             if (published.isEmpty)
               _empty(Icons.slow_motion_video_rounded, 'Comparte tu primer short', 'Lo que publiques aparecerá aquí.', 'Crear', () => showCreateSheet(context)),
             VideoGrid(videos: published, onLongPress: _videoOptions),
+          ] else if (_tab == 2 && store != null) ...[
+            StoreProducts(store: store, mine: true),
           ] else ...[
             if (review.isEmpty) _empty(Icons.verified_outlined, 'Nada en revisión', 'Cuando subas un short, aquí verás si ya se aprobó.', null, null),
             for (final v in review)
               ListTile(
                 leading: ClipRRect(
                   borderRadius: BorderRadius.circular(6),
-                  child: SizedBox(width: 44, height: 58, child: _thumb(v)),
+                  child: SizedBox(width: 44, height: 58, child: _thumb(v, 44)),
                 ),
                 title: Text((v['caption'] as String?)?.isNotEmpty == true ? v['caption'] as String : 'Sin descripción', maxLines: 1, overflow: TextOverflow.ellipsis),
                 subtitle: Text([
@@ -1306,19 +1319,19 @@ class _MyProfileScreenState extends State<MyProfileScreen> with Busy {
           Text(title, style: display(20), textAlign: TextAlign.center),
           const SizedBox(height: 4),
           Text(body, style: const TextStyle(color: muted), textAlign: TextAlign.center),
-          if (action != null) TextButton(onPressed: onAction, child: Text(action, style: const TextStyle(color: Color(0xFFD9431F), fontWeight: FontWeight.w700, fontSize: 15))),
+          if (action != null) TextButton(onPressed: onAction, child: Text(action, style: const TextStyle(color: fucsiaDark, fontWeight: FontWeight.w700, fontSize: 15))),
         ]),
       );
 }
 
 /// Portada de video; sin miniatura, degradado con ícono de reproducir.
-Widget _thumb(Json v) {
+Widget _thumb(Json v, double width) {
   final fallback = DecoratedBox(
     decoration: BoxDecoration(gradient: gradientFor('${v['id']}')),
     child: const Center(child: Icon(Icons.play_arrow_rounded, color: Colors.white, size: 30)),
   );
   final url = v['thumbnailUrl'] as String?;
-  return url == null ? fallback : Image.network(url, fit: BoxFit.cover, errorBuilder: (_, _, _) => fallback);
+  return url == null ? fallback : netImage(url, decodeWidth: width, fit: BoxFit.cover, fallback: fallback);
 }
 
 /// Configuración y actividad: todo lo de la cuenta en una lista con secciones y buscador.
@@ -1350,7 +1363,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           widget.onEditProfile();
         }),
       ]),
-      ('Cómo usas LIVEZA', [
+      ('Cómo usas Tapza', [
         (Icons.favorite_border_rounded, 'Notificaciones', null, () => push(const NotificationsScreen())),
         (Icons.stars_rounded, 'Amigos y súper amigos', 'Quienes se siguen mutuamente contigo', () => push(const FriendsScreen())),
         (Icons.shopping_bag_outlined, 'Carrito', 'Lo que agregaste o separaste en un LIVE', () => push(const HoldsScreen(active: true))),
@@ -1358,7 +1371,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         (Icons.block_rounded, 'Bloqueados y silenciados', null, () => push(const BlocksScreen())),
       ]),
       ('Tus herramientas', [
-        (Icons.storefront_outlined, hasRole(widget.user, ['SELLER']) ? 'Mi tienda' : 'Vender en LIVEZA', 'Productos, pedidos y pagos', () => push(const SellerScreen())),
+        (Icons.storefront_outlined, hasRole(widget.user, ['SELLER']) ? 'Mi tienda' : 'Vender en Tapza', 'Productos, pedidos y pagos', () => push(const SellerScreen())),
         (Icons.groups_outlined, 'Comunidades', null, () => push(const CommunitiesScreen())),
         if (mod) (Icons.shield_outlined, 'Moderación', 'Revisión de videos y reportes', () => push(const ModerationScreen())),
       ]),
@@ -1491,7 +1504,7 @@ class _FriendsScreenState extends State<FriendsScreen> with Busy {
               ),
             ]),
           ),
-          if (list == null && loading) const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator())),
+          if (list == null && loading) const Padding(padding: EdgeInsets.all(32), child: Center(child: TapzaLoader())),
           Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: errorLine(context)),
           if (list != null && list.isEmpty)
             const Padding(
@@ -1622,7 +1635,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> with Busy {
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(title: const Text('Notificaciones')),
         body: loading
-            ? const Center(child: CircularProgressIndicator())
+            ? const Center(child: TapzaLoader())
             : ListView(children: [
                 errorLine(context),
                 if (_items.isEmpty) const Padding(padding: EdgeInsets.all(32), child: Text('Sin notificaciones', textAlign: TextAlign.center)),
@@ -1777,4 +1790,286 @@ class _ReportScreenState extends State<ReportScreen> with Busy {
           submit('Enviar denuncia', _copyright && !(_holder && _goodFaith) ? null : _send),
         ]),
       );
+}
+
+
+/// Editar perfil a pantalla completa, como en las redes conocidas: foto arriba y campos con su nombre.
+/// Se desplaza con el teclado abierto, así ningún campo queda tapado. Guardar se activa solo si hay cambios.
+class EditProfileScreen extends StatefulWidget {
+  const EditProfileScreen({super.key, required this.profile, required this.onChangePhoto});
+  final Json profile;
+  final Future<void> Function() onChangePhoto;
+  @override
+  State<EditProfileScreen> createState() => _EditProfileScreenState();
+}
+
+class _EditProfileScreenState extends State<EditProfileScreen> with Busy {
+  late final _name = TextEditingController(text: '${widget.profile['displayName'] ?? ''}');
+  late final _username = TextEditingController(text: '${widget.profile['username'] ?? ''}');
+  late final _bio = TextEditingController(text: '${widget.profile['bio'] ?? ''}');
+  late final _web = TextEditingController(text: '${widget.profile['website'] ?? ''}');
+  final _form = GlobalKey<FormState>();
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _username.dispose();
+    _bio.dispose();
+    _web.dispose();
+    super.dispose();
+  }
+
+  bool get _changed =>
+      _name.text.trim() != '${widget.profile['displayName'] ?? ''}' ||
+      _username.text.trim() != '${widget.profile['username'] ?? ''}' ||
+      _bio.text.trim() != '${widget.profile['bio'] ?? ''}' ||
+      _web.text.trim() != '${widget.profile['website'] ?? ''}';
+
+  Future<void> _save() async {
+    if (!_form.currentState!.validate()) return;
+    final body = {
+      'displayName': _name.text.trim(),
+      'bio': _bio.text.trim(),
+      if (_username.text.trim() != widget.profile['username']) 'username': _username.text.trim(),
+      if (_web.text.trim() != '${widget.profile['website'] ?? ''}') 'website': _web.text.trim(),
+    };
+    await run(() async {
+      try {
+        final u = await api.request('PATCH', '/users/me', body: body) as Json;
+        api.user.value = {...?api.user.value, ...u};
+      } on ApiException catch (e) {
+        if (e.status == 409) throw ApiException(409, 'Ese usuario ya está en uso. Prueba con otro.');
+        rethrow;
+      }
+    });
+    if (mounted && error == null) Navigator.pop(context, true);
+  }
+
+  Widget _label(String text) => Padding(padding: const EdgeInsets.only(bottom: 6), child: Text(text, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: muted)));
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(
+          leading: IconButton(tooltip: 'Cerrar', icon: const Icon(Icons.close_rounded), onPressed: () => Navigator.pop(context)),
+          title: const Text('Editar perfil'),
+          actions: [
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: TextButton(
+                onPressed: loading || !_changed ? null : _save,
+                child: Text('Guardar', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: loading || !_changed ? muted : fucsiaDark)),
+              ),
+            ),
+          ],
+        ),
+        body: Form(
+          key: _form,
+          onChanged: () => setState(() {}),
+          child: ListView(
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
+            children: [
+              Center(
+                child: Column(children: [
+                  ValueListenableBuilder(valueListenable: api.user, builder: (_, u, _) => Avatar(user: {...widget.profile, ...?u}, size: 96)),
+                  TextButton(
+                    onPressed: loading ? null : () => run(widget.onChangePhoto),
+                    child: const Text('Cambiar foto', style: TextStyle(fontWeight: FontWeight.w700, color: fucsiaDark)),
+                  ),
+                ]),
+              ),
+              errorLine(context),
+              const SizedBox(height: 8),
+              _label('Nombre'),
+              TextFormField(
+                controller: _name,
+                maxLength: 50,
+                textCapitalization: TextCapitalization.words,
+                decoration: const InputDecoration(hintText: 'Cómo te verán los demás'),
+                validator: (v) => (v ?? '').trim().isEmpty ? 'Escribe tu nombre' : null,
+              ),
+              const SizedBox(height: 4),
+              _label('Usuario'),
+              TextFormField(
+                controller: _username,
+                maxLength: 30,
+                autocorrect: false,
+                decoration: const InputDecoration(prefixText: '@', helperText: 'Letras, números, punto y guion bajo'),
+                validator: (v) => RegExp(r'^[a-zA-Z0-9_.]{3,30}$').hasMatch((v ?? '').trim()) ? null : 'Entre 3 y 30 letras, números, punto o guion bajo',
+              ),
+              const SizedBox(height: 4),
+              _label('Presentación'),
+              TextFormField(
+                controller: _bio,
+                maxLength: 300,
+                minLines: 3,
+                maxLines: 6,
+                textCapitalization: TextCapitalization.sentences,
+                decoration: const InputDecoration(hintText: 'Cuenta quién eres, qué vendes o cuándo haces LIVE'),
+              ),
+              const SizedBox(height: 4),
+              _label('Enlace'),
+              TextFormField(
+                controller: _web,
+                maxLength: 200,
+                autocorrect: false,
+                keyboardType: TextInputType.url,
+                decoration: const InputDecoration(hintText: 'mitienda.com, tu Linktree o tu web', prefixIcon: Icon(Icons.link_rounded)),
+                validator: (v) => (v ?? '').trim().isEmpty || RegExp(r'^(https?://)?[a-z0-9-]+(\.[a-z0-9-]+)+([/?#]\S*)?$', caseSensitive: false).hasMatch(v!.trim())
+                    ? null
+                    : 'Escribe un enlace válido, por ejemplo mitienda.com',
+              ),
+            ],
+          ),
+        ),
+      );
+}
+
+/// Pestañas de ícono del perfil (Shorts, En revisión, Tienda). El tercer valor es un contador; 0 lo oculta.
+class ProfileTabs extends StatelessWidget {
+  const ProfileTabs({super.key, required this.tabs, required this.selected, required this.onSelect});
+  final List<(IconData, String, int)> tabs;
+  final int selected;
+  final ValueChanged<int> onSelect;
+
+  @override
+  Widget build(BuildContext context) => Row(children: [
+        for (final (i, (icon, label, badge)) in tabs.indexed)
+          Expanded(
+            child: Semantics(
+              selected: selected == i,
+              button: true,
+              label: label,
+              excludeSemantics: true,
+              child: InkWell(
+                onTap: () => onSelect(i),
+                child: Container(
+                  height: 48,
+                  decoration: BoxDecoration(border: Border(bottom: BorderSide(color: selected == i ? ink : line, width: selected == i ? 2 : 1))),
+                  child: Badge(
+                    isLabelVisible: badge > 0,
+                    label: Text('$badge'),
+                    backgroundColor: fucsia,
+                    textColor: ink,
+                    alignment: const AlignmentDirectional(0.25, -0.6),
+                    child: Center(child: Icon(icon, size: 26, color: selected == i ? ink : muted)),
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ]);
+}
+
+/// Productos de la tienda dentro del perfil. En mi perfil, sin productos, lleva a agregarlos.
+class StoreProducts extends StatefulWidget {
+  const StoreProducts({super.key, required this.store, this.mine = false});
+  final Json store;
+  final bool mine;
+  @override
+  State<StoreProducts> createState() => _StoreProductsState();
+}
+
+class _StoreProductsState extends State<StoreProducts> with Busy {
+  List<Json>? _items;
+
+  @override
+  void initState() {
+    super.initState();
+    run(() async => _items = (((await api.request('GET', '/stores/${widget.store['slug']}')) as Json)['products'] as List).cast<Json>());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final items = _items;
+    if (items == null) return Padding(padding: const EdgeInsets.all(32), child: Center(child: loading ? const TapzaLoader(size: 40) : errorLine(context)));
+    final open = widget.mine
+        ? () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SellerScreen()))
+        : () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => StoreScreen(slug: widget.store['slug'] as String)));
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (items.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 24),
+            child: Text(widget.mine ? 'Tu tienda aún no tiene productos.' : 'Esta tienda aún no tiene productos.', textAlign: TextAlign.center, style: const TextStyle(color: muted)),
+          ),
+        GridView.count(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          crossAxisCount: 2,
+          childAspectRatio: 0.6,
+          crossAxisSpacing: 12,
+          mainAxisSpacing: 12,
+          children: [for (final p in items) ProductTile(product: p)],
+        ),
+        const SizedBox(height: 12),
+        OutlinedButton.icon(
+          onPressed: open,
+          icon: Icon(widget.mine ? Icons.add_rounded : Icons.storefront_outlined),
+          label: Text(widget.mine ? (items.isEmpty ? 'Agregar producto' : 'Administrar mi tienda') : 'Ver tienda ${widget.store['name'] ?? ''}'.trim()),
+        ),
+      ]),
+    );
+  }
+}
+
+/// Enlace público del perfil: una página web que abre la app (sirve para el QR y para WhatsApp).
+String profileLink(String username) => '${apiUrl.replaceFirst(RegExp(r'/api/v1/?$'), '')}/u/${Uri.encodeComponent(username)}';
+
+/// Compartir perfil, como en Instagram: QR grande para escanear, compartir por cualquier app o copiar el enlace.
+Future<void> showShareProfile(BuildContext context, Json profile) {
+  final link = profileLink('${profile['username']}');
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    builder: (c) => SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(24, 8, 24, 16),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Container(
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(24), border: Border.all(color: line)),
+            child: Column(children: [
+              Semantics(
+                label: 'Código QR de tu perfil',
+                child: QrImageView(
+                  data: link,
+                  size: 220,
+                  eyeStyle: const QrEyeStyle(eyeShape: QrEyeShape.circle, color: fucsiaDark),
+                  dataModuleStyle: const QrDataModuleStyle(dataModuleShape: QrDataModuleShape.circle, color: ink),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text('@${profile['username']}', style: display(20).copyWith(color: fucsiaDark)),
+            ]),
+          ),
+          const SizedBox(height: 8),
+          const Text('Escanéalo con la cámara para abrir el perfil', style: TextStyle(color: muted)),
+          const SizedBox(height: 16),
+          Row(children: [
+            Expanded(
+              child: FilledButton.icon(
+                onPressed: () => SharePlus.instance.share(ShareParams(text: 'Sígueme en Tapza: $link')),
+                icon: const Icon(Icons.ios_share_rounded),
+                label: const Text('Compartir'),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: () async {
+                  await Clipboard.setData(ClipboardData(text: link));
+                  if (c.mounted) Navigator.pop(c);
+                  if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Enlace copiado')));
+                },
+                icon: const Icon(Icons.link_rounded),
+                label: const Text('Copiar enlace'),
+              ),
+            ),
+          ]),
+        ]),
+      ),
+    ),
+  );
 }
