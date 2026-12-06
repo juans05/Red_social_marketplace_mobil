@@ -31,6 +31,9 @@ class ApiClient {
   final user = ValueNotifier<Map<String, dynamic>?>(null);
   String? _access, _refresh;
   String? get accessToken => _access;
+
+  /// Sin cuenta, una acción que la exige respondió 401 (la app ofrece crearla).
+  void Function()? onAccountRequired;
   Future<void>? _refreshing;
 
   Future<void> restore() async {
@@ -156,6 +159,11 @@ class ApiClient {
     if (res.statusCode == 401 && auth && !retried && _refresh != null) {
       await (_refreshing ??= _tryRefresh().whenComplete(() => _refreshing = null));
       if (_access != null) return request(method, path, body: body, retried: true);
+    }
+    final guest = _refresh == null && user.value == null;
+    if (res.statusCode == 401 && auth && guest) {
+      if (method != 'GET' && !path.endsWith('/view')) onAccountRequired?.call();
+      throw ApiException(401, 'Crea una cuenta o inicia sesión para continuar.', 'ACCOUNT_REQUIRED');
     }
     if (res.statusCode == 401 && auth) await _clear();
     if (res.statusCode >= 400) {

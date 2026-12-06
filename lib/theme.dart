@@ -17,6 +17,8 @@ const green = Color(0xFF15803D); // tiempo de sobra, pagado
 const greenBg = Color(0xFFE4F5EA);
 const whatsapp = Color(0xFF1FAF5A);
 const danger = Color(0xFFD92D20);
+const yapeColor = Color(0xFF742284); // etiqueta Yape, con texto blanco
+const plinColor = Color(0xFF14C3B4); // etiqueta Plin, con texto tinta
 
 // Compatibilidad con pantallas anteriores.
 const brandCoral = fucsia;

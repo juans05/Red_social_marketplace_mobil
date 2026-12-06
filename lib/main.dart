@@ -8,8 +8,63 @@ Future<void> main() async {
   try {
     await api.restore();
   } catch (_) {}
+  // Sin cuenta, una acción que la necesita (seguir, comentar, separar…) responde 401: se ofrece crearla.
+  api.onAccountRequired = () {
+    final c = navigatorKey.currentContext;
+    if (c != null) requireAccount(c);
+  };
   runApp(const MainApp());
 }
+
+final navigatorKey = GlobalKey<NavigatorState>();
+
+bool _asking = false;
+
+/// Hoja "Crea tu cuenta para …". Al terminar, la persona vuelve a donde estaba.
+Future<void> requireAccount(BuildContext context, [String why = 'para continuar']) async {
+  if (_asking) return;
+  _asking = true;
+  try {
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.white,
+      builder: (c) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(24, 8, 24, 16),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text('Crea tu cuenta $why', style: display(22)),
+            const SizedBox(height: 6),
+            const Text('Es gratis y toma menos de un minuto. Al terminar vuelves aquí.', style: TextStyle(color: muted)),
+            const SizedBox(height: 18),
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: fucsia, foregroundColor: ink),
+              onPressed: () {
+                Navigator.pop(c);
+                openAuth(context, register: true);
+              },
+              child: const Text('Crear cuenta'),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton(
+              onPressed: () {
+                Navigator.pop(c);
+                openAuth(context);
+              },
+              child: const Text('Ya tengo cuenta'),
+            ),
+            TextButton(onPressed: () => Navigator.pop(c), child: const Text('Ahora no')),
+          ]),
+        ),
+      ),
+    );
+  } finally {
+    _asking = false;
+  }
+}
+
+/// Registro o ingreso encima de lo que se estaba mirando.
+void openAuth(BuildContext context, {bool register = false}) =>
+    Navigator.of(context).push(MaterialPageRoute(fullscreenDialog: true, builder: (_) => AuthScreen(register: register)));
 
 class MainApp extends StatelessWidget {
   const MainApp({super.key});
@@ -17,6 +72,7 @@ class MainApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) => MaterialApp(
         title: 'Tapza',
+        navigatorKey: navigatorKey,
         theme: buildTheme(Brightness.light),
         // Enlace tapza://open/u/<usuario> (QR o enlace compartido): abre ese perfil.
         onGenerateRoute: (s) => s.name != null && s.name!.startsWith('/u/') && s.name!.length > 3
@@ -25,9 +81,9 @@ class MainApp extends StatelessWidget {
         home: ValueListenableBuilder(
           valueListenable: api.user,
           builder: (_, user, _) => switch (user) {
-            null => const AuthScreen(),
+            null => const Shell(key: ValueKey('guest'), user: null),
             {'emailVerifiedAt': null} => VerifyEmailScreen(email: '${user['email']}'),
-            _ => Shell(user: user),
+            _ => Shell(key: ValueKey(user['id']), user: user),
           },
         ),
       );
@@ -70,7 +126,8 @@ mixin Busy<T extends StatefulWidget> on State<T> {
 const _codeField = InputDecoration(labelText: 'Código de 6 dígitos', counterText: '');
 
 class AuthScreen extends StatefulWidget {
-  const AuthScreen({super.key});
+  const AuthScreen({super.key, this.register = false});
+  final bool register;
   @override
   State<AuthScreen> createState() => _AuthScreenState();
 }
@@ -81,7 +138,8 @@ class _AuthScreenState extends State<AuthScreen> with Busy {
   final _name = TextEditingController();
   final _username = TextEditingController();
   final _otp = TextEditingController();
-  bool _register = false, _terms = false, _needOtp = false;
+  late bool _register = widget.register;
+  bool _terms = false, _needOtp = false;
 
   Future<void> _submit() => run(() async {
         final email = _email.text.trim();
@@ -89,18 +147,23 @@ class _AuthScreenState extends State<AuthScreen> with Busy {
           final u = _username.text.trim();
           await api.register(
               email: email, password: _pass.text, fullName: _name.text.trim(), username: u.isEmpty ? null : u);
-          return;
+        } else {
+          try {
+            await api.login(email, _pass.text, otp: _needOtp ? _otp.text.trim() : null);
+          } on ApiException catch (e) {
+            if (e.code == 'MFA_REQUIRED') setState(() => _needOtp = true);
+            rethrow;
+          }
         }
-        try {
-          await api.login(email, _pass.text, otp: _needOtp ? _otp.text.trim() : null);
-        } on ApiException catch (e) {
-          if (e.code == 'MFA_REQUIRED') setState(() => _needOtp = true);
-          rethrow;
-        }
+        if (!mounted) return;
+        // Cuenta nueva: verifica el correo encima de lo que miraba y luego vuelve ahí.
+        final nav = Navigator.of(context);
+        api.user.value?['emailVerifiedAt'] == null ? nav.pushReplacement(MaterialPageRoute(builder: (_) => VerifyEmailScreen(email: email, pop: true))) : nav.pop();
       });
 
   @override
   Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(),
         body: Center(
           child: SingleChildScrollView(
             padding: const EdgeInsets.all(24),
@@ -177,14 +240,20 @@ class _AuthScreenState extends State<AuthScreen> with Busy {
 }
 
 class VerifyEmailScreen extends StatefulWidget {
-  const VerifyEmailScreen({super.key, required this.email});
+  const VerifyEmailScreen({super.key, required this.email, this.pop = false});
   final String email;
+  final bool pop; // abierta encima de lo que se miraba: al verificar, vuelve ahí
   @override
   State<VerifyEmailScreen> createState() => _VerifyEmailScreenState();
 }
 
 class _VerifyEmailScreenState extends State<VerifyEmailScreen> with Busy {
   final _code = TextEditingController();
+
+  Future<void> _verify() => run(() async {
+        await api.verifyEmail(_code.text.trim());
+        if (widget.pop && mounted) Navigator.of(context).pop();
+      });
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -201,10 +270,10 @@ class _VerifyEmailScreenState extends State<VerifyEmailScreen> with Busy {
               autofocus: true,
               autofillHints: const [AutofillHints.oneTimeCode],
               decoration: _codeField,
-              onSubmitted: (_) => run(() => api.verifyEmail(_code.text.trim()))),
+              onSubmitted: (_) => _verify()),
           errorLine(context),
           const SizedBox(height: 16),
-          submit('Verificar', () => run(() => api.verifyEmail(_code.text.trim()))),
+          submit('Verificar', _verify),
           TextButton(
               onPressed: loading
                   ? null

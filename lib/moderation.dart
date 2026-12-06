@@ -131,6 +131,23 @@ class _ModerationScreenState extends State<ModerationScreen> with Busy {
               Padding(padding: const EdgeInsets.all(16), child: FilledButton(onPressed: _enableMfa, child: const Text('Activar MFA'))),
             if (_code == 'MFA_SESSION_REQUIRED')
               Padding(padding: const EdgeInsets.all(16), child: FilledButton(onPressed: api.logout, child: const Text('Volver a entrar con mi código'))),
+            if (hasRole(api.user.value, ['ADMIN'])) ...[
+              ListTile(
+                leading: const Icon(Icons.storefront_outlined),
+                title: const Text('Tiendas por aprobar', style: TextStyle(fontWeight: FontWeight.w700)),
+                subtitle: const Text('Activa el LIVE de venta de una tienda nueva'),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AdminStoresScreen())),
+              ),
+              ListTile(
+                leading: const Icon(Icons.timer_outlined),
+                title: const Text('Minutos de LIVE', style: TextStyle(fontWeight: FontWeight.w700)),
+                subtitle: const Text('Saldo de cada tienda y asignar minutos'),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AdminStoresScreen(minutes: true))),
+              ),
+              const Divider(height: 1),
+            ],
             if (_messages.isNotEmpty) ...[
               const Padding(padding: EdgeInsets.fromLTRB(16, 16, 16, 4), child: Text('Mensajes denunciados', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16))),
               for (final m in _messages) _message(m),
@@ -266,4 +283,111 @@ class _ReviewScreenState extends State<ReviewScreen> with Busy {
       ]),
     );
   }
+}
+
+/// Solo admin: aprobar tiendas para vender en LIVE y asignar minutos de LIVE (todo queda auditado).
+class AdminStoresScreen extends StatefulWidget {
+  const AdminStoresScreen({super.key, this.minutes = false});
+  final bool minutes; // false: tiendas por aprobar; true: saldo de minutos de las aprobadas
+  @override
+  State<AdminStoresScreen> createState() => _AdminStoresScreenState();
+}
+
+class _AdminStoresScreenState extends State<AdminStoresScreen> with Busy {
+  List<Json> _stores = [];
+  final _q = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() =>
+      run(() async => _stores = ((await api.request('GET', '/admin/stores?status=${widget.minutes ? 'APPROVED' : 'PENDING'}')) as List).cast<Json>());
+
+  /// Pide un texto de al menos 3 letras (motivo) y, si [minutes], también los minutos.
+  Future<(String, int)?> _ask(String title, String action, {bool minutes = false}) {
+    final note = TextEditingController(), mins = TextEditingController(text: minutes ? '120' : '');
+    return showDialog<(String, int)>(
+      context: context,
+      builder: (c) => StatefulBuilder(
+        builder: (c, set) {
+          final n = int.tryParse(mins.text.trim()) ?? 0;
+          final ok = note.text.trim().length >= 3 && (!minutes || (n != 0 && n.abs() <= 6000));
+          return AlertDialog(
+            title: Text(title),
+            content: Column(mainAxisSize: MainAxisSize.min, children: [
+              if (minutes) TextField(controller: mins, keyboardType: const TextInputType.numberWithOptions(signed: true), onChanged: (_) => set(() {}), decoration: const InputDecoration(labelText: 'Minutos a agregar (negativo para quitar)')),
+              TextField(controller: note, maxLength: 300, onChanged: (_) => set(() {}), decoration: const InputDecoration(labelText: 'Motivo (queda en el registro)')),
+            ]),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancelar')),
+              FilledButton(onPressed: ok ? () => Navigator.pop(c, (note.text.trim(), n)) : null, child: Text(action)),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _verify(Json s, bool approve) async {
+    final r = await _ask(approve ? 'Aprobar ${s['name']}' : 'Rechazar ${s['name']}', approve ? 'Aprobar' : 'Rechazar');
+    if (r == null) return;
+    await run(() async => api.request('PUT', '/admin/stores/${s['id']}/verification', body: {'status': approve ? 'APPROVED' : 'REJECTED', 'reason': r.$1}));
+    _load();
+  }
+
+  Future<void> _grant(Json s) async {
+    final r = await _ask('Minutos para ${s['name']}', 'Asignar', minutes: true);
+    if (r == null) return;
+    await run(() async => api.request('POST', '/admin/credits', body: {'userId': (s['owner'] as Json)['id'], 'seconds': r.$2 * 60, 'note': r.$1}));
+    _load();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final q = _q.text.trim().toLowerCase();
+    final shown = _stores.where((s) => q.isEmpty || '${s['name']} ${(s['owner'] as Json)['username']}'.toLowerCase().contains(q)).toList();
+    return Scaffold(
+      appBar: AppBar(title: Text(widget.minutes ? 'Minutos de LIVE' : 'Tiendas por aprobar')),
+      body: RefreshIndicator(
+        onRefresh: _load,
+        child: ListView(padding: const EdgeInsets.fromLTRB(16, 0, 16, 24), children: [
+          if (widget.minutes) TextField(controller: _q, onChanged: (_) => setState(() {}), decoration: const InputDecoration(hintText: 'Buscar tienda', prefixIcon: Icon(Icons.search_rounded), isDense: true)),
+          if (loading) const LinearProgressIndicator(),
+          errorLine(context),
+          if (!loading && shown.isEmpty)
+            Padding(padding: const EdgeInsets.all(32), child: Text(widget.minutes ? 'No hay tiendas aprobadas' : 'No hay tiendas por aprobar', textAlign: TextAlign.center, style: const TextStyle(color: muted))),
+          for (final s in shown)
+            Card(
+              margin: const EdgeInsets.only(top: 12),
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  Text('${s['name']}', style: display(18)),
+                  Text('@${(s['owner'] as Json)['username']} · ${(s['_count'] as Json)['products']} productos · desde ${'${s['createdAt']}'.substring(0, 10)}', style: const TextStyle(color: muted)),
+                  Text([if (s['yapeNumber'] != null) 'Yape ${s['yapeNumber']}', if (s['plinNumber'] != null) 'Plin ${s['plinNumber']}'].join(' · ').ifEmpty('Sin Yape ni Plin'),
+                      style: const TextStyle(fontSize: 13)),
+                  Text('Saldo: ${((s['balanceSeconds'] as num) / 60).floor()} min de LIVE', style: const TextStyle(fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 10),
+                  if (widget.minutes)
+                    FilledButton(onPressed: loading ? null : () => _grant(s), child: const Text('Asignar minutos'))
+                  else
+                    Row(children: [
+                      Expanded(child: FilledButton(onPressed: loading ? null : () => _verify(s, true), child: const Text('Aprobar'))),
+                      const SizedBox(width: 8),
+                      Expanded(child: OutlinedButton(onPressed: loading ? null : () => _verify(s, false), child: const Text('Rechazar'))),
+                    ]),
+                ]),
+              ),
+            ),
+        ]),
+      ),
+    );
+  }
+}
+
+extension on String {
+  String ifEmpty(String other) => isEmpty ? other : this;
 }

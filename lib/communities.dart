@@ -57,7 +57,8 @@ class _CommunitiesScreenState extends State<CommunitiesScreen> with Busy {
   }
 
   Future<void> _load() => run(() async {
-        final r = await Future.wait([api.request('GET', '/communities/mine'), api.request('GET', '/communities')]);
+        // Sin cuenta solo se descubre: "Mis comunidades" necesita sesión.
+        final r = await Future.wait([api.user.value == null ? Future.value(const []) : api.request('GET', '/communities/mine'), api.request('GET', '/communities')]);
         _mine = (r[0] as List).cast<Json>();
         final mineIds = _mine.map((c) => c['id']).toSet();
         _discover = (r[1] as List).cast<Json>().where((c) => !mineIds.contains(c['id'])).toList();
@@ -1201,17 +1202,19 @@ class _CommunityPaymentsScreenState extends State<CommunityPaymentsScreen> with 
       final ctrl = TextEditingController();
       final ok = await showDialog<bool>(
         context: context,
-        builder: (c) => AlertDialog(
-          title: const Text('Rechazar pago'),
-          content: TextField(controller: ctrl, maxLength: 300, decoration: const InputDecoration(labelText: 'Motivo (lo verá la persona)')),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancelar')),
-            TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Rechazar')),
-          ],
+        builder: (c) => StatefulBuilder(
+          builder: (c, set) => AlertDialog(
+            title: const Text('Rechazar pago'),
+            content: TextField(controller: ctrl, maxLength: 300, onChanged: (_) => set(() {}), decoration: const InputDecoration(labelText: 'Motivo (lo verá la persona)')),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancelar')),
+              TextButton(onPressed: ctrl.text.trim().length < 3 ? null : () => Navigator.pop(c, true), child: const Text('Rechazar')),
+            ],
+          ),
         ),
       );
       if (ok != true) return;
-      reason = ctrl.text.trim().isEmpty ? null : ctrl.text.trim();
+      reason = ctrl.text.trim();
     }
     await run(() async {
       await api.request('POST', '/community-payments/${p['id']}/review', body: {'approve': approve, 'reason': ?reason});

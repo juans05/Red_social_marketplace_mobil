@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liveza_mobile/social.dart';
+import 'package:video_compress/video_compress.dart';
 
 void main() {
   testWidgets('a copyright report can only be sent after both declarations are checked', (tester) async {
@@ -50,5 +51,14 @@ void main() {
       home: Scaffold(body: ProfileHeader(profile: {'username': 'cami', 'displayName': 'Cami', 'website': 'https://www.cami.pe/menu'})),
     ));
     expect(find.text('cami.pe/menu'), findsOneWidget);
+  });
+
+  test('shorts: light files go as is, heavy ones to 720p, long ones to 540p', () {
+    const mb = 1024 * 1024;
+    expect(shortQuality(60, 20 * mb), isNull);
+    expect(shortQuality(60, 120 * mb), VideoQuality.Res1280x720Quality);
+    expect(shortQuality(180, 300 * mb), VideoQuality.Res1280x720Quality);
+    expect(shortQuality(181, 300 * mb), VideoQuality.Res960x540Quality);
+    expect(maxShortSeconds, 300);
   });
 }

@@ -60,6 +60,42 @@ class OrderChip extends StatelessWidget {
   }
 }
 
+/// Etiqueta del medio de pago: Yape morado, Plin turquesa, para distinguirlos de un vistazo.
+class PayTag extends StatelessWidget {
+  const PayTag({super.key, required this.method});
+  final String? method;
+  @override
+  Widget build(BuildContext context) {
+    final yape = method == 'YAPE';
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(color: yape ? yapeColor : plinColor, borderRadius: BorderRadius.circular(7)),
+      child: Text(yape ? 'Yape' : 'Plin', style: TextStyle(color: yape ? Colors.white : ink, fontWeight: FontWeight.w800, fontSize: 11)),
+    );
+  }
+}
+
+const paidStatuses = {'PAID', 'PROCESSING', 'SHIPPED', 'FULFILLED'};
+
+/// Cuándo la tienda confirmó el pago (el comprobante revisado más reciente).
+String? paidAt(Json o) => ((o['paymentAttempts'] as List?) ?? const []).cast<Json>().map((a) => a['reviewedAt'] as String?).nonNulls.firstOrNull;
+
+/// Lo cobrado hoy por medio de pago: pedidos pagados cuyo comprobante se confirmó hoy (hora del teléfono).
+/// Devuelve {'YAPE': (total, pedidos), 'PLIN': (total, pedidos)}.
+Map<String, (num, int)> collectedToday(List<Json> orders, [DateTime? now]) {
+  final today = DateUtils.dateOnly(now ?? DateTime.now());
+  final out = {'YAPE': (0 as num, 0), 'PLIN': (0 as num, 0)};
+  for (final o in orders) {
+    if (!paidStatuses.contains(o['status'])) continue;
+    final at = DateTime.tryParse('${paidAt(o)}');
+    if (at == null || DateUtils.dateOnly(at.toLocal()) != today) continue;
+    final m = o['paymentMethod'] == 'YAPE' ? 'YAPE' : 'PLIN';
+    final (sum, n) = out[m]!;
+    out[m] = (sum + (num.tryParse('${o['total']}') ?? 0), n + 1);
+  }
+  return out;
+}
+
 String left(DateTime until) {
   final d = until.difference(DateTime.now());
   if (d.isNegative) return 'vencido';
@@ -326,11 +362,10 @@ class _HoldsScreenState extends State<HoldsScreen> with Busy {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Carrito')),
         body: RefreshIndicator(
           onRefresh: _load,
-          child: ListView(padding: const EdgeInsets.fromLTRB(16, 0, 16, 24), children: [
-            const Text('Lo que agregas se reserva 30 minutos. Pagas a cada tienda directo por Yape o Plin.', style: TextStyle(color: muted)),
+          child: ListView(padding: const EdgeInsets.fromLTRB(16, 12, 16, 24), children: [
+            const Text('Lo que separas se reserva 30 minutos. Pagas a cada tienda directo por Yape o Plin.', style: TextStyle(color: muted)),
             errorLine(context),
             if (loading && _groups.isEmpty) const Padding(padding: EdgeInsets.all(32), child: Center(child: TapzaLoader())),
             if (!loading && _groups.isEmpty)
@@ -339,9 +374,9 @@ class _HoldsScreenState extends State<HoldsScreen> with Busy {
                 child: Column(children: [
                   Icon(Icons.shopping_bag_outlined, size: 48, color: muted),
                   SizedBox(height: 12),
-                  Text('Tu carrito está vacío', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.w700)),
+                  Text('Aún no separas nada', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.w700)),
                   SizedBox(height: 4),
-                  Text('Agrega productos desde Compras, una tienda o un LIVE de venta.', textAlign: TextAlign.center, style: TextStyle(color: muted)),
+                  Text('Lo que separes en un LIVE o en la Tienda aparece aquí por 30 min.', textAlign: TextAlign.center, style: TextStyle(color: muted)),
                 ]),
               ),
             for (final g in _groups) _group(g),
@@ -379,7 +414,7 @@ class _HoldsScreenState extends State<HoldsScreen> with Busy {
             OutlinedButton.icon(
               icon: const Icon(Icons.chat, color: whatsapp),
               label: const Text('Coordinar el pago por WhatsApp'),
-              onPressed: () => openWhatsApp(context, store['whatsappNumber'] as String?, 'Hola, tengo productos de tu tienda en mi carrito de Tapza y quiero pagar.'),
+              onPressed: () => openWhatsApp(context, store['whatsappNumber'] as String?, 'Hola, separé productos de tu tienda en Tapza y quiero pagar.'),
             ),
         ]),
       ),
@@ -642,7 +677,6 @@ class _MyOrdersScreenState extends State<MyOrdersScreen> with Busy {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Mis compras')),
         body: RefreshIndicator(
           onRefresh: _load,
           child: ListView(children: [
@@ -650,6 +684,7 @@ class _MyOrdersScreenState extends State<MyOrdersScreen> with Busy {
             if (!loading && _orders.isEmpty) const Padding(padding: EdgeInsets.all(32), child: Text('Aún no compraste nada', textAlign: TextAlign.center, style: TextStyle(color: muted))),
             for (final o in _orders)
               ListTile(
+                leading: PayTag(method: o['paymentMethod'] as String?),
                 title: Text('${(o['store'] as Json)['name']}', style: const TextStyle(fontWeight: FontWeight.w600)),
                 subtitle: Text('${(o['items'] as List).length} producto(s) · ${soles(o['total'])}'),
                 trailing: OrderChip(status: o['status'] as String),
@@ -662,6 +697,29 @@ class _MyOrdersScreenState extends State<MyOrdersScreen> with Busy {
         ),
       );
 }
+
+/// Bolsa: lo separado (30 min) y los pedidos, en un solo lugar.
+class BagScreen extends StatelessWidget {
+  const BagScreen({super.key, this.orders = false});
+  final bool orders; // abrir en "Mis pedidos"
+  @override
+  Widget build(BuildContext context) => DefaultTabController(
+        length: 2,
+        initialIndex: orders ? 1 : 0,
+        child: Scaffold(
+          appBar: AppBar(
+            title: const Text('Bolsa'),
+            bottom: TabBar(tabs: [
+              Tab(child: ValueListenableBuilder(valueListenable: holdsCount, builder: (_, n, _) => Text(n > 0 ? 'Separados ($n)' : 'Separados'))),
+              const Tab(text: 'Mis pedidos'),
+            ]),
+          ),
+          body: const TabBarView(children: [HoldsScreen(), MyOrdersScreen()]),
+        ),
+      );
+}
+
+void openBag(BuildContext context, {bool orders = false}) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => BagScreen(orders: orders)));
 
 // ======================= Separar (elegir talla) =======================
 
@@ -705,7 +763,7 @@ class _HoldSheetState extends State<_HoldSheet> with Busy {
         await api.request('POST', widget.liveId == null ? '/holds' : '/lives/${widget.liveId}/hold', body: body);
         refreshHolds();
         messenger.showSnackBar(SnackBar(
-            content: Text(widget.liveId == null ? 'Agregado al carrito. Lo reservamos 30 min' : 'Separado por 30 min. Lo pagas al final en tu carrito')));
+            content: Text(widget.liveId == null ? 'Separado por 30 min. Págalo en tu Bolsa' : 'Separado por 30 min. Lo pagas al final en tu Bolsa')));
         nav.pop(true);
       });
 
@@ -801,7 +859,7 @@ class _HoldSheetState extends State<_HoldSheet> with Busy {
             onPressed: loading || stock == 0 || (options.isNotEmpty && chosen == null) ? null : _hold,
             child: loading
                 ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2))
-                : Text(widget.liveId == null ? 'Agregar al carrito' : 'Separar 30 min'),
+                : const Text('Separar 30 min'),
           ),
           const SizedBox(height: 6),
           Text(widget.liveId == null ? 'Se reserva 30 minutos. Pagas a la tienda por Yape o Plin.' : 'Nadie ve qué separaste. Pagas todo junto al final.',
@@ -851,8 +909,8 @@ class _StoreScreenState extends State<StoreScreen> with Busy {
                 backgroundColor: ink,
                 foregroundColor: Colors.white,
                 icon: const Icon(Icons.shopping_bag_outlined),
-                label: Text('Carrito ($n)'),
-                onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const HoldsScreen())),
+                label: Text('Bolsa ($n)'),
+                onPressed: () => openBag(context),
               ),
       ),
       body: s == null
@@ -1003,6 +1061,21 @@ class _SellerScreenState extends State<SellerScreen> with Busy {
                         child: const Text('Configura tus entregas (recojo, delivery o envío) en ✏️ Editar tienda para que tus clientes elijan al pagar.',
                             style: TextStyle(fontSize: 13)),
                       ),
+                    Row(children: [
+                      Text('Por confirmar', style: display(20)),
+                      const SizedBox(width: 8),
+                      if (review > 0) Badge(label: Text('$review'), backgroundColor: fucsia, textColor: ink),
+                    ]),
+                    if (review == 0) const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Text('No tienes pagos por confirmar', style: TextStyle(color: muted))),
+                    for (final o in _orders.where((o) => o['status'] == 'PAYMENT_UNDER_REVIEW')) storeOrderTile(context, o, _load),
+                    TextButton(
+                      onPressed: () async {
+                        await Navigator.of(context).push(MaterialPageRoute(builder: (_) => StoreOrdersScreen(orders: _orders)));
+                        _load();
+                      },
+                      child: Text('Ver todos los pedidos (${_orders.length})'),
+                    ),
+                    const SizedBox(height: 12),
                     OutlinedButton.icon(
                       icon: const Icon(Icons.storefront_outlined),
                       label: const Text('Ver mi tienda como cliente'),
@@ -1044,26 +1117,115 @@ class _SellerScreenState extends State<SellerScreen> with Busy {
                         trailing: p['status'] == 'ACTIVE' ? null : const Text('Oculto', style: TextStyle(color: muted)),
                         onTap: () => _editProduct(p),
                       ),
-                    const SizedBox(height: 20),
-                    Row(children: [
-                      Text('Pedidos', style: display(20)),
-                      const SizedBox(width: 8),
-                      if (review > 0) Badge(label: Text('$review por revisar'), backgroundColor: fucsia, textColor: ink),
-                    ]),
-                    if (_orders.isEmpty) const Padding(padding: EdgeInsets.symmetric(vertical: 12), child: Text('Aún no tienes pedidos', style: TextStyle(color: muted))),
-                    for (final o in _orders.take(20))
-                      ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: Text('${(o['items'] as List).length} producto(s) · ${soles(o['total'])}', style: const TextStyle(fontWeight: FontWeight.w600)),
-                        subtitle: Text('@${(o['buyer'] as Json)['username']}'),
-                        trailing: OrderChip(status: o['status'] as String),
-                        onTap: () async {
-                          await Navigator.of(context).push(MaterialPageRoute(builder: (_) => StoreOrderScreen(order: o)));
-                          _load();
-                        },
-                      ),
                   ]),
                 ),
+    );
+  }
+}
+
+String ago(Object? iso) {
+  final t = DateTime.tryParse('$iso');
+  if (t == null) return '';
+  final d = DateTime.now().difference(t);
+  if (d.inMinutes < 1) return 'ahora';
+  if (d.inHours < 1) return 'hace ${d.inMinutes} min';
+  if (d.inDays < 1) return 'hace ${d.inHours} h';
+  return d.inDays == 1 ? 'ayer' : 'hace ${d.inDays} días';
+}
+
+/// Fila de pedido para la tienda: comprador, monto, cuándo, con qué pagó y en qué estado está.
+Widget storeOrderTile(BuildContext context, Json o, VoidCallback onBack) => ListTile(
+      contentPadding: EdgeInsets.zero,
+      title: Text('@${(o['buyer'] as Json)['username']} · ${soles(o['total'])}', style: const TextStyle(fontWeight: FontWeight.w600)),
+      subtitle: Text('${(o['items'] as List).length} producto(s) · ${ago(o['createdAt'])}'),
+      trailing: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.end, children: [
+        PayTag(method: o['paymentMethod'] as String?),
+        const SizedBox(height: 4),
+        Text(orderStatus[o['status']]?.$1 ?? '${o['status']}', style: const TextStyle(fontSize: 12, color: muted)),
+      ]),
+      onTap: () async {
+        await Navigator.of(context).push(MaterialPageRoute(builder: (_) => StoreOrderScreen(order: o)));
+        onBack();
+      },
+    );
+
+/// Todos los pedidos de la tienda: lo cobrado hoy por Yape y por Plin, y filtros por estado y medio.
+class StoreOrdersScreen extends StatefulWidget {
+  const StoreOrdersScreen({super.key, required this.orders});
+  final List<Json> orders;
+  @override
+  State<StoreOrdersScreen> createState() => _StoreOrdersScreenState();
+}
+
+class _StoreOrdersScreenState extends State<StoreOrdersScreen> with Busy {
+  late List<Json> _orders = widget.orders;
+  String? _status, _method; // null = todos
+
+  static const _filters = [
+    ('Por confirmar', {'PAYMENT_UNDER_REVIEW'}),
+    ('Falta pagar', {'PENDING_PAYMENT'}),
+    ('Pagados', {'PAID', 'PROCESSING'}),
+    ('Enviados', {'SHIPPED'}),
+    ('Entregados', {'FULFILLED'}),
+    ('Cancelados', {'CANCELLED'}),
+  ];
+
+  Future<void> _load() => run(() async => _orders = ((await api.request('GET', '/orders/store')) as List).cast<Json>());
+
+  @override
+  Widget build(BuildContext context) {
+    final today = collectedToday(_orders);
+    final statuses = _filters.firstWhere((f) => f.$1 == _status, orElse: () => ('', const <String>{})).$2;
+    final shown = _orders.where((o) => (statuses.isEmpty || statuses.contains(o['status'])) && (_method == null || o['paymentMethod'] == _method)).toList();
+    Widget half(String m) => Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            PayTag(method: m),
+            const SizedBox(height: 4),
+            Text('${soles(today[m]!.$1)} · ${today[m]!.$2} ${today[m]!.$2 == 1 ? 'pedido' : 'pedidos'}', style: const TextStyle(fontWeight: FontWeight.w600)),
+          ]),
+        );
+    Widget chip(String label, bool on, VoidCallback tap) => Padding(
+          padding: const EdgeInsets.only(right: 6),
+          child: ChoiceChip(label: Text(label), selected: on, onSelected: (_) => setState(tap)),
+        );
+    return Scaffold(
+      appBar: AppBar(title: const Text('Pedidos')),
+      body: RefreshIndicator(
+        onRefresh: _load,
+        child: ListView(padding: const EdgeInsets.fromLTRB(16, 0, 16, 24), children: [
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                const Text('Cobrado hoy', style: TextStyle(color: muted, fontWeight: FontWeight.w700)),
+                Text(soles(today['YAPE']!.$1 + today['PLIN']!.$1), style: display(26)),
+                const SizedBox(height: 8),
+                Row(children: [half('YAPE'), half('PLIN')]),
+                const SizedBox(height: 6),
+                const Text('Solo suma pagos que ya confirmaste.', style: TextStyle(color: muted, fontSize: 12)),
+              ]),
+            ),
+          ),
+          const SizedBox(height: 8),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(children: [
+              chip('Todos', _status == null, () => _status = null),
+              for (final (label, _) in _filters) chip(label, _status == label, () => _status = label),
+            ]),
+          ),
+          Row(children: [
+            const Text('Medio:', style: TextStyle(fontWeight: FontWeight.w700)),
+            const SizedBox(width: 8),
+            chip('Todos', _method == null, () => _method = null),
+            chip('Yape', _method == 'YAPE', () => _method = 'YAPE'),
+            chip('Plin', _method == 'PLIN', () => _method = 'PLIN'),
+          ]),
+          errorLine(context),
+          if (shown.isEmpty) const Padding(padding: EdgeInsets.all(24), child: Text('No hay pedidos con ese filtro', textAlign: TextAlign.center, style: TextStyle(color: muted))),
+          for (final o in shown) storeOrderTile(context, o, _load),
+        ]),
+      ),
     );
   }
 }
@@ -1459,6 +1621,25 @@ class _StoreOrderScreenState extends State<StoreOrderScreen> with Busy {
 
   Future<void> _act(String path, [Map<String, dynamic>? body]) => run(() async => _o = await api.request('POST', '/orders/${_o['id']}/$path', body: body) as Json);
 
+  // Rechazar exige un motivo: el comprador lo ve y puede subir otro comprobante.
+  Future<void> _reject() async {
+    final reason = TextEditingController(text: 'No encontré el pago');
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => StatefulBuilder(
+        builder: (c, set) => AlertDialog(
+          title: const Text('Rechazar comprobante'),
+          content: TextField(controller: reason, maxLength: 300, onChanged: (_) => set(() {}), decoration: const InputDecoration(labelText: 'Motivo (lo verá el comprador)')),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancelar')),
+            FilledButton(onPressed: reason.text.trim().length < 3 ? null : () => Navigator.pop(c, true), child: const Text('Rechazar')),
+          ],
+        ),
+      ),
+    );
+    if (ok == true) await _act('review', {'approve': false, 'reason': reason.text.trim()});
+  }
+
   // Enviado: código de seguimiento opcional (agencia o motorizado).
   Future<void> _ship() async {
     if (_o['deliveryMethod'] == 'PICKUP') return _act('status', {'status': 'SHIPPED'});
@@ -1485,13 +1666,25 @@ class _StoreOrderScreenState extends State<StoreOrderScreen> with Busy {
       appBar: AppBar(title: const Text('Pedido')),
       body: ListView(padding: const EdgeInsets.all(20), children: [
         Row(children: [Text('@${(o['buyer'] as Json)['username']}', style: display(20)), const Spacer(), OrderChip(status: status)]),
+        const SizedBox(height: 8),
+        Row(children: [
+          PayTag(method: o['paymentMethod'] as String?),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              paidStatuses.contains(status)
+                  ? 'Pagado con ${o['paymentMethod'] == 'YAPE' ? 'Yape' : 'Plin'}${paidAt(o) == null ? '' : ' · confirmado ${ago(paidAt(o))}'}'
+                  : 'Paga con ${o['paymentMethod'] == 'YAPE' ? 'Yape' : 'Plin'}',
+              style: const TextStyle(fontWeight: FontWeight.w700),
+            ),
+          ),
+        ]),
         const SizedBox(height: 12),
         for (final i in (o['items'] as List).cast<Json>()) _row('${i['titleSnapshot']}${i['option'] != null ? ' · ${i['option']}' : ''}', soles(i['lineTotal'])),
         if (o['discount'] != '0') _row('Cupón del LIVE', '− ${soles(o['discount'])}', color: green),
         const Divider(height: 20),
         if ((num.tryParse('${o['shippingFee'] ?? 0}') ?? 0) > 0) _row(deliveryLabels[o['deliveryMethod']] ?? 'Envío', soles(o['shippingFee'])),
         _row('Debe pagarte', soles(o['total']), big: true),
-        _row('Medio', o['paymentMethod'] == 'YAPE' ? 'Yape' : 'Plin'),
         deliveryInfo(o),
         orderSteps(o),
         if (attempt?['evidenceUrl'] != null) ...[
@@ -1508,7 +1701,7 @@ class _StoreOrderScreenState extends State<StoreOrderScreen> with Busy {
         if (status == 'PAYMENT_UNDER_REVIEW') ...[
           submit('Confirmar pago recibido', () => _act('review', {'approve': true})),
           const SizedBox(height: 8),
-          OutlinedButton(onPressed: loading ? null : () => _act('review', {'approve': false, 'reason': 'No encontré el pago'}), child: const Text('No recibí el pago')),
+          OutlinedButton(onPressed: loading ? null : _reject, child: const Text('No recibí el pago')),
         ],
         if (status == 'PAID') submit('Empezar a preparar', () => _act('status', {'status': 'PROCESSING'})),
         if (status == 'PROCESSING') submit(o['deliveryMethod'] == 'PICKUP' ? 'Listo para recoger' : 'Marcar como enviado', _ship),

@@ -18,11 +18,11 @@ void main() {
     expect(find.textContaining('Nadie ve qué separaste'), findsOneWidget);
   });
 
-  testWidgets('outside a LIVE the same sheet adds to the cart', (t) async {
+  testWidgets('outside a LIVE the same sheet uses the same verb: Separar', (t) async {
     await t.pumpWidget(MaterialApp(home: Builder(builder: (c) => TextButton(onPressed: () => showHoldSheet(c, product), child: const Text('abrir')))));
     await t.tap(find.text('abrir'));
     await t.pumpAndSettle();
-    FilledButton add() => t.widget<FilledButton>(find.widgetWithText(FilledButton, 'Agregar al carrito'));
+    FilledButton add() => t.widget<FilledButton>(find.widgetWithText(FilledButton, 'Separar 30 min'));
     expect(add().onPressed, isNull);
     await t.tap(find.text('S'));
     await t.pump();
@@ -57,7 +57,7 @@ void main() {
     await t.pumpWidget(MaterialApp(home: Builder(builder: (c) => TextButton(onPressed: () => showHoldSheet(c, polo), child: const Text('abrir')))));
     await t.tap(find.text('abrir'));
     await t.pumpAndSettle();
-    FilledButton add() => t.widget<FilledButton>(find.widgetWithText(FilledButton, 'Agregar al carrito'));
+    FilledButton add() => t.widget<FilledButton>(find.widgetWithText(FilledButton, 'Separar 30 min'));
     await t.tap(find.text('Rojo'));
     await t.pump();
     expect(add().onPressed, isNull); // falta la talla
@@ -93,5 +93,25 @@ void main() {
     }
     expect(find.widgetWithText(TextField, 'Stock'), findsNothing); // el total sale de las combinaciones
     expect(variantCombos([['a', 'b'], ['1']]), [['a', '1'], ['b', '1']]);
+  });
+
+  test('cobrado hoy: only payments confirmed today, split by Yape and Plin', () {
+    final now = DateTime(2026, 12, 5, 18);
+    Map<String, dynamic> o(String status, String method, String total, DateTime? reviewedAt) => {
+          'status': status,
+          'paymentMethod': method,
+          'total': total,
+          'paymentAttempts': [if (reviewedAt != null) {'reviewedAt': reviewedAt.toIso8601String()}],
+        };
+    final r = collectedToday([
+      o('PAID', 'YAPE', '67.80', DateTime(2026, 12, 5, 10)),
+      o('FULFILLED', 'YAPE', '32.20', DateTime(2026, 12, 5, 9)),
+      o('SHIPPED', 'PLIN', '39.90', DateTime(2026, 12, 5, 11)),
+      o('PAYMENT_UNDER_REVIEW', 'PLIN', '50.00', null), // aún no confirmado
+      o('PAID', 'PLIN', '10.00', DateTime(2026, 12, 4, 23)), // ayer
+      o('CANCELLED', 'YAPE', '99.00', DateTime(2026, 12, 5, 12)),
+    ], now);
+    expect(r['YAPE'], (100.0, 2));
+    expect(r['PLIN'], (39.9, 1));
   });
 }

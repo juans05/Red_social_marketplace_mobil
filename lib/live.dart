@@ -2,12 +2,11 @@ import 'dart:async';
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:livekit_client/livekit_client.dart' as lk;
 import 'package:socket_io_client/socket_io_client.dart' as io;
 import 'api.dart';
 import 'communities.dart';
-import 'main.dart' show Busy;
+import 'main.dart' show Busy, requireAccount;
 import 'shop.dart';
 import 'social.dart' show publishVideoFlow, BlocksScreen, FriendsScreen;
 import 'theme.dart';
@@ -16,133 +15,6 @@ typedef Json = Map<String, dynamic>;
 
 void openLive(BuildContext context, String id) =>
     Navigator.of(context).push(MaterialPageRoute(fullscreenDialog: true, builder: (_) => LiveViewerScreen(liveId: id)));
-
-/// "LIVE" arriba a la izquierda del inicio: cuántos están en vivo y, al tocarlo, quiénes.
-class LivesButton extends StatefulWidget {
-  const LivesButton({super.key, this.dark = true});
-  final bool dark;
-  @override
-  State<LivesButton> createState() => _LivesButtonState();
-}
-
-class _LivesButtonState extends State<LivesButton> {
-  List<Json> _lives = [];
-  Timer? _poll;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-    _poll = Timer.periodic(const Duration(seconds: 30), (_) => _load()); // quien empieza o termina aparece sin recargar
-  }
-
-  @override
-  void dispose() {
-    _poll?.cancel();
-    super.dispose();
-  }
-
-  void _load() => api.request('GET', '/lives').then((r) {
-        if (mounted) setState(() => _lives = (r as List).cast<Json>());
-      }).catchError((_) {});
-
-  Widget _avatar(BuildContext context, Json l) {
-    final host = l['host'] as Json, aud = l['visibility'] as String?;
-    final private = aud == 'FRIENDS' || aud == 'CLOSE_FRIENDS';
-    return Semantics(
-      button: true,
-      label: 'LIVE${private ? ' para ${audiences[aud]!.$3.toLowerCase()}' : ''} de ${host['username']}: ${l['title']}',
-      excludeSemantics: true,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(12),
-        onTap: () {
-          Navigator.pop(context);
-          openLive(context, l['id'] as String);
-        },
-        child: SizedBox(
-          width: 76,
-          child: Column(children: [
-            Stack(clipBehavior: Clip.none, alignment: Alignment.bottomCenter, children: [
-              Container(
-                padding: const EdgeInsets.all(2.5),
-                decoration: BoxDecoration(shape: BoxShape.circle, color: switch (aud) { 'FRIENDS' => blue, 'CLOSE_FRIENDS' => green, _ => fucsia }),
-                child: Container(padding: const EdgeInsets.all(2), decoration: const BoxDecoration(shape: BoxShape.circle, color: Colors.white), child: Avatar(user: host, size: 56)),
-              ),
-              if (private) Positioned(top: -2, right: -2, child: AudienceBadge(audience: aud!)),
-              const Positioned(bottom: -6, child: LiveBadge(small: true)),
-            ]),
-            const SizedBox(height: 10),
-            Text('${host['username']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-            Text('${l['viewers'] ?? 0} viendo', style: const TextStyle(fontSize: 11, color: muted)),
-          ]),
-        ),
-      ),
-    );
-  }
-
-  void _open() {
-    _load();
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Colors.white,
-      builder: (c) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Text('En vivo ahora', style: display(20), textAlign: TextAlign.center),
-            const SizedBox(height: 16),
-            if (_lives.isEmpty) ...[
-              const Icon(Icons.sensors_off_rounded, size: 44, color: muted),
-              const SizedBox(height: 8),
-              const Text('Nadie está en vivo en este momento', textAlign: TextAlign.center, style: TextStyle(color: muted)),
-              const SizedBox(height: 16),
-              FilledButton.icon(
-                style: FilledButton.styleFrom(backgroundColor: fucsia, foregroundColor: ink),
-                icon: const Icon(Icons.sensors_rounded),
-                label: const Text('Hacer un LIVE'),
-                onPressed: () {
-                  Navigator.pop(c);
-                  Navigator.of(context).push(MaterialPageRoute(fullscreenDialog: true, builder: (_) => const CreateScreen()));
-                },
-              ),
-            ] else
-              Wrap(spacing: 8, runSpacing: 16, alignment: WrapAlignment.center, children: [for (final l in _lives) _avatar(c, l)]),
-          ]),
-        ),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final fg = widget.dark ? Colors.white : ink;
-    final n = _lives.length;
-    return Semantics(
-      button: true,
-      label: n == 0 ? 'LIVE' : 'LIVE, $n en vivo',
-      excludeSemantics: true,
-      child: InkWell(
-        onTap: _open,
-        borderRadius: BorderRadius.circular(10),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-          decoration: BoxDecoration(border: Border.all(color: fg, width: 1.6), borderRadius: BorderRadius.circular(9)),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            Text('LIVE', style: TextStyle(color: fg, fontWeight: FontWeight.w900, fontSize: 12, letterSpacing: 0.5)),
-            if (n > 0) ...[
-              const SizedBox(width: 5),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                decoration: BoxDecoration(color: fucsia, borderRadius: BorderRadius.circular(6)),
-                child: Text('$n', style: const TextStyle(color: ink, fontWeight: FontWeight.w800, fontSize: 11)),
-              ),
-            ],
-          ]),
-        ),
-      ),
-    );
-  }
-}
 
 /// Tarjeta de un LIVE de venta con el producto que está mostrando.
 class LiveCard extends StatelessWidget {
@@ -284,6 +156,7 @@ mixin LiveRoom<T extends StatefulWidget> on State<T> {
     if (r == null) return null;
     for (final p in <lk.Participant>[?r.localParticipant, ...r.remoteParticipants.values]) {
       for (final pub in p.videoTrackPublications) {
+        if (pub.muted) continue; // cámara en pausa
         if (pub.track case final lk.VideoTrack t) return t;
       }
     }
@@ -315,7 +188,14 @@ mixin LiveRoom<T extends StatefulWidget> on State<T> {
       child: Center(
         child: Padding(
           padding: const EdgeInsets.all(32),
-          child: Text(videoError ?? (ended ? 'Este LIVE terminó' : 'Conectando…'), textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70)),
+          child: Text(
+              videoError ??
+                  (ended
+                      ? 'Este LIVE terminó'
+                      // Conectado pero sin imagen: quien transmite pausó o salió de la app y puede volver.
+                      : room?.connectionState == lk.ConnectionState.connected
+                          ? 'LIVE en pausa · vuelve en un momento'
+                          : 'Conectando…'), textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70)),
         ),
       ),
     );
@@ -491,7 +371,7 @@ class _LiveViewerScreenState extends State<LiveViewerScreen> with LiveRoom {
               if (ended)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 12),
-                  child: _glass(const Text('El LIVE terminó. Lo que separaste sigue en Separados.', style: TextStyle(color: Colors.white)), padding: const EdgeInsets.all(12), radius: 14),
+                  child: _glass(const Text('El LIVE terminó. Lo que separaste sigue en tu Bolsa.', style: TextStyle(color: Colors.white)), padding: const EdgeInsets.all(12), radius: 14),
                 ),
               ConstrainedBox(constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.28), child: chatLayer()),
               if (commerce && pinned != null) ...[const SizedBox(height: 10), _productCard(pinned!)],
@@ -501,7 +381,9 @@ class _LiveViewerScreenState extends State<LiveViewerScreen> with LiveRoom {
                   child: _glass(
                     TextField(
                       controller: _text,
-                      enabled: api.user.value != null && !ended,
+                      enabled: !ended,
+                      readOnly: api.user.value == null, // sin cuenta: tocar ofrece crearla
+                      onTap: api.user.value == null ? () => requireAccount(context, 'para comentar') : null,
                       style: const TextStyle(color: Colors.white),
                       textInputAction: TextInputAction.send,
                       maxLength: 200,
@@ -531,7 +413,7 @@ class _LiveViewerScreenState extends State<LiveViewerScreen> with LiveRoom {
                   const SizedBox(width: 8),
                   ValueListenableBuilder(
                     valueListenable: holdsCount,
-                    builder: (_, n, _) => _roundAction(Icons.shopping_bag_outlined, 'Separados', () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const HoldsScreen())), badge: n),
+                    builder: (_, n, _) => _roundAction(Icons.shopping_bag_outlined, 'Bolsa', () => api.user.value == null ? requireAccount(context, 'para separar') : openBag(context), badge: n),
                   ),
                 ],
               ]),
@@ -677,6 +559,43 @@ class CatalogSheet extends StatelessWidget {
       );
 }
 
+/// Si la app se cerró con un LIVE abierto (o Android la reinició al salir), ofrece volver a él o terminarlo.
+/// Devuelve true si había uno.
+Future<bool> checkOpenLive(BuildContext context) async {
+  final Json? found;
+  try {
+    found = await api.request('GET', '/lives/mine') as Json?;
+  } catch (_) {
+    return false;
+  }
+  if (found == null || !context.mounted) return found != null;
+  final live = found, on = live['status'] == 'LIVE';
+  final back = await showDialog<bool>(
+    context: context,
+    builder: (c) => AlertDialog(
+      title: const Text('Tienes un LIVE abierto'),
+      content: Text(on ? '“${live['title']}” está en pausa. ¿Vuelves a transmitir o lo terminas?' : '“${live['title']}” quedó preparado sin empezar. Termínalo para crear otro.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Terminar LIVE')),
+        if (on) FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Volver al LIVE')),
+      ],
+    ),
+  );
+  if (back == null || !context.mounted) return true;
+  if (back) {
+    Navigator.of(context).push(MaterialPageRoute(fullscreenDialog: true, builder: (_) => BroadcastScreen(liveId: live['id'] as String)));
+    return true;
+  }
+  final messenger = ScaffoldMessenger.of(context);
+  try {
+    await api.request('POST', '/lives/${live['id']}/end');
+    messenger.showSnackBar(const SnackBar(content: Text('LIVE terminado')));
+  } catch (e) {
+    messenger.showSnackBar(SnackBar(content: Text(errorText(e))));
+  }
+  return true;
+}
+
 // ======================= Crear: estudio de cámara =======================
 
 enum CreateMode { video, live }
@@ -704,7 +623,7 @@ class _CreateScreenState extends State<CreateScreen> with Busy {
   @override
   void initState() {
     super.initState();
-    _startCamera();
+    if (_mode == CreateMode.live) _startCamera(); // el short se sube desde la galería: no necesita cámara
     api.request('GET', '/credits/me').then((r) {
       if (mounted) setState(() => _credits = (r as Json)['balanceSeconds'] as int?);
     }).catchError((_) {});
@@ -749,33 +668,45 @@ class _CreateScreenState extends State<CreateScreen> with Busy {
     if (mounted) setState(() {});
   }
 
-  Future<void> _video(ImageSource source) async {
-    if (source == ImageSource.camera) await _stopCamera();
-    if (!mounted) return;
-    setState(() {});
-    await publishVideoFlow(context, source: source);
-    if (mounted && _cam == null) _startCamera();
+  void _setMode(CreateMode m) {
+    setState(() => _mode = m);
+    if (m == CreateMode.video) {
+      _stopCamera();
+    } else if (_cam == null) {
+      _startCamera();
+    }
   }
 
   // Se crea, se pide el token y recién entonces se inicia: si el video no está disponible no se gastan minutos.
-  Future<void> _go() => run(() async {
-        final nav = Navigator.of(context);
-        final l = await api.request('POST', '/lives', body: {
+  Future<void> _go() async {
+    var open = false; // ya había un LIVE abierto: se ofrece volver o terminarlo
+    await run(() async {
+      final nav = Navigator.of(context);
+      final Json l;
+      try {
+        l = await api.request('POST', '/lives', body: {
           'title': _title.text.trim(),
           'mode': _commerce ? 'COMMERCE' : 'SOCIAL',
           'visibility': _commerce ? 'PUBLIC' : _audience,
           if (_description.text.trim().isNotEmpty) 'description': _description.text.trim(),
         }) as Json;
-        try {
-          await api.request('POST', '/lives/${l['id']}/token');
-        } catch (e) {
-          await api.request('POST', '/lives/${l['id']}/end').catchError((_) => null);
-          rethrow;
-        }
-        await api.request('POST', '/lives/${l['id']}/start');
-        await _stopCamera();
-        nav.pushReplacement(MaterialPageRoute(fullscreenDialog: true, builder: (_) => BroadcastScreen(liveId: l['id'] as String, camera: _pos)));
-      });
+      } on ApiException catch (e) {
+        if (e.code != 'LIVE_ALREADY_ACTIVE') rethrow;
+        open = true;
+        return;
+      }
+      try {
+        await api.request('POST', '/lives/${l['id']}/token');
+      } catch (e) {
+        await api.request('POST', '/lives/${l['id']}/end').catchError((_) => null);
+        rethrow;
+      }
+      await api.request('POST', '/lives/${l['id']}/start');
+      await _stopCamera();
+      nav.pushReplacement(MaterialPageRoute(fullscreenDialog: true, builder: (_) => BroadcastScreen(liveId: l['id'] as String, camera: _pos)));
+    });
+    if (open && mounted) await checkOpenLive(context);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -783,7 +714,9 @@ class _CreateScreenState extends State<CreateScreen> with Busy {
     return Scaffold(
       backgroundColor: Colors.black,
       body: Stack(fit: StackFit.expand, children: [
-        if (cam != null)
+        if (_mode == CreateMode.video)
+          const DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFF3A2A24), ink])))
+        else if (cam != null)
           lk.VideoTrackRenderer(cam, fit: lk.VideoViewFit.cover)
         else
           DecoratedBox(
@@ -898,39 +831,32 @@ class _CreateScreenState extends State<CreateScreen> with Busy {
         ),
       ]);
 
-  Widget _videoPanel() => Column(children: [
-        _glass(const Text('Hasta 3 minutos · lo revisamos antes de publicarlo', style: TextStyle(color: Colors.white, fontSize: 13)),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6), radius: 999),
-        const SizedBox(height: 18),
-        Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
-          _Tool(icon: Icons.photo_library_rounded, label: 'Galería', onTap: () => _video(ImageSource.gallery)),
-          Semantics(
-            button: true,
-            label: 'Grabar video',
-            child: GestureDetector(
-              onTap: () => _video(ImageSource.camera),
-              child: Container(
-                width: 84,
-                height: 84,
-                padding: const EdgeInsets.all(6),
-                decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: Colors.white, width: 5)),
-                child: const DecoratedBox(
-                  decoration: BoxDecoration(
-                      shape: BoxShape.circle, gradient: LinearGradient(colors: [fucsia, Color(0xFFE11D48)], begin: Alignment.topLeft, end: Alignment.bottomRight)),
-                ),
-              ),
-            ),
+  // Short: un video que ya está en el teléfono (como en las apps de video), no se graba aquí.
+  Widget _videoPanel() => _glass(
+        Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          const Icon(Icons.video_library_rounded, color: Colors.white, size: 40),
+          const SizedBox(height: 8),
+          Text('Sube un video de tu galería', textAlign: TextAlign.center, style: display(20, color: Colors.white)),
+          const SizedBox(height: 4),
+          const Text('Hasta 5 minutos. Lo revisamos antes de publicarlo.', textAlign: TextAlign.center, style: TextStyle(color: Colors.white70)),
+          const SizedBox(height: 16),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: ink, minimumSize: const Size.fromHeight(54)),
+            icon: const Icon(Icons.add_rounded),
+            label: const Text('Elegir video'),
+            onPressed: () => publishVideoFlow(context),
           ),
-          _Tool(icon: Icons.flip_camera_ios_rounded, label: 'Girar', onTap: _cam == null ? null : _flip),
         ]),
-      ]);
+        padding: const EdgeInsets.all(16),
+        radius: 22,
+      );
 
   Widget _tabs() => Container(
         color: Colors.black,
         padding: EdgeInsets.only(top: 10, bottom: 10 + MediaQuery.paddingOf(context).bottom),
         child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-          _tab('SHORT', _mode == CreateMode.video, () => setState(() => _mode = CreateMode.video)),
-          _tab('LIVE', _mode == CreateMode.live, () => setState(() => _mode = CreateMode.live)),
+          _tab('SHORT', _mode == CreateMode.video, () => _setMode(CreateMode.video)),
+          _tab('LIVE', _mode == CreateMode.live, () => _setMode(CreateMode.live)),
           _tab('COMUNIDAD', false, () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const CommunitiesScreen(pickToPost: true)))),
         ]),
       );
@@ -1187,16 +1113,18 @@ class BroadcastScreen extends StatefulWidget {
   State<BroadcastScreen> createState() => _BroadcastScreenState();
 }
 
-class _BroadcastScreenState extends State<BroadcastScreen> with LiveRoom {
+class _BroadcastScreenState extends State<BroadcastScreen> with LiveRoom, WidgetsBindingObserver {
   @override
   String get liveId => widget.liveId;
   Json? _stats;
   Timer? _poll;
   final _started = DateTime.now();
+  bool _paused = false, _autoPaused = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     connectRoom().then((_) => connectVideo(publish: true, camera: widget.camera)).catchError((_) {});
     _loadStats();
     _poll = Timer.periodic(const Duration(seconds: 5), (_) => _loadStats());
@@ -1211,9 +1139,34 @@ class _BroadcastScreenState extends State<BroadcastScreen> with LiveRoom {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _poll?.cancel();
     disposeRoom();
     super.dispose();
+  }
+
+  /// Pausa: apaga cámara y micrófono sin salir de la sala; quien mira ve "LIVE en pausa".
+  Future<void> _setPaused(bool p) async {
+    setState(() => _paused = p);
+    final me = room?.localParticipant;
+    try {
+      await me?.setCameraEnabled(!p, cameraCaptureOptions: lk.CameraCaptureOptions(cameraPosition: widget.camera));
+      await me?.setMicrophoneEnabled(!p);
+    } catch (_) {}
+  }
+
+  // Salir de la app pausa el LIVE y volver lo reanuda (si lo pausó la salida, no el botón).
+  // Si Android cierra la app, quien mira sigue viendo "en pausa" y al abrirla se ofrece volver.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (ended) return;
+    if ((state == AppLifecycleState.hidden || state == AppLifecycleState.paused) && !_paused) {
+      _autoPaused = true;
+      _setPaused(true);
+    } else if (state == AppLifecycleState.resumed && _autoPaused) {
+      _autoPaused = false;
+      _setPaused(false);
+    }
   }
 
   Future<void> _end() async {
@@ -1229,7 +1182,13 @@ class _BroadcastScreenState extends State<BroadcastScreen> with LiveRoom {
       ),
     );
     if (ok != true) return;
-    await api.request('POST', '/lives/$liveId/end').catchError((_) => null);
+    try {
+      await api.request('POST', '/lives/$liveId/end');
+    } catch (e) {
+      // Si no se pudo cerrar, se queda aquí: salir dejaría el LIVE al aire sin forma de volver.
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('No se pudo terminar el LIVE: ${errorText(e)}. Inténtalo de nuevo.')));
+      return;
+    }
     if (mounted) Navigator.pop(context);
   }
 
@@ -1310,6 +1269,13 @@ class _BroadcastScreenState extends State<BroadcastScreen> with LiveRoom {
                     )
                   else
                     const Spacer(),
+                  const SizedBox(width: 8),
+                  IconButton.filled(
+                    tooltip: _paused ? 'Reanudar' : 'Pausar',
+                    style: IconButton.styleFrom(backgroundColor: Colors.white, foregroundColor: ink, minimumSize: const Size(52, 52)),
+                    onPressed: ended ? null : () => _setPaused(!_paused),
+                    icon: Icon(_paused ? Icons.play_arrow_rounded : Icons.pause_rounded),
+                  ),
                   const SizedBox(width: 8),
                   FilledButton(
                     style: FilledButton.styleFrom(backgroundColor: fucsia, foregroundColor: ink, minimumSize: const Size(100, 52)),
