@@ -93,6 +93,13 @@ mixin LiveRoom<T extends StatefulWidget> on State<T> {
   bool ended = false;
   String? videoError;
   Timer? ticker;
+  final chatText = TextEditingController();
+  Json? notice, heldPill; // aviso privado de «Comenta y es tuyo» y pastilla «Alguien separó»
+  Timer? _noticeTimer, _pillTimer;
+
+  /// Opciones del LIVE que elige quien transmite (botón ⋯).
+  bool opt(String k, [bool byDefault = true]) => ((live?['settings'] as Map?)?[k] as bool?) ?? byDefault;
+  bool get commentToHold => live?['mode'] == 'COMMERCE' && opt('commentToHold');
 
   Future<void> connectRoom() async {
     final l = live = await api.request('GET', '/lives/$liveId') as Json;
@@ -125,6 +132,14 @@ mixin LiveRoom<T extends StatefulWidget> on State<T> {
       if (offer != null && (offer!['product'] as Map)['id'] == m['productId'] && m['offerUnitsLeft'] != null) offer = {...offer!, 'unitsLeft': m['offerUnitsLeft']};
     });
     on('ended', (_) => ended = true);
+    on('settings', (d) => live = {...?live, 'settings': Map<String, dynamic>.from(d as Map)});
+    on('held', (d) {
+      heldPill = Map<String, dynamic>.from(d as Map);
+      _pillTimer?.cancel();
+      _pillTimer = Timer(const Duration(seconds: 3), () {
+        if (mounted) setState(() => heldPill = null);
+      });
+    });
     ticker = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted) setState(() {});
     });
@@ -165,19 +180,150 @@ mixin LiveRoom<T extends StatefulWidget> on State<T> {
 
   void disposeRoom() {
     ticker?.cancel();
+    _noticeTimer?.cancel();
+    _pillTimer?.cancel();
+    chatText.dispose();
     socket?.dispose();
     room?.removeListener(_onRoom);
     room?.disconnect();
     room?.dispose();
   }
 
+  /// Campo para comentar (quien mira) o responder (quien transmite).
+  Widget chatInput({String hint = 'Comenta…'}) => _glass(
+        TextField(
+          controller: chatText,
+          enabled: !ended,
+          readOnly: api.user.value == null, // sin cuenta: tocar ofrece crearla
+          onTap: api.user.value == null ? () => requireAccount(context, 'para comentar') : null,
+          style: const TextStyle(color: Colors.white),
+          textInputAction: TextInputAction.send,
+          maxLength: 200,
+          onSubmitted: (v) {
+            sendChat(v);
+            chatText.clear();
+          },
+          decoration: InputDecoration(
+            hintText: hint,
+            hintStyle: const TextStyle(color: Colors.white70),
+            filled: false,
+            counterText: '',
+            border: InputBorder.none,
+            enabledBorder: InputBorder.none,
+            focusedBorder: InputBorder.none,
+            isDense: true,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          ),
+        ),
+        padding: EdgeInsets.zero,
+        radius: 999,
+      );
+
   void sendChat(String text) {
     if (text.trim().isEmpty) return;
-    socket?.emitWithAck('chat', {'liveId': liveId, 'body': text.trim()}, ack: (r) {
-      if (r is Map && r['ok'] != true && r['error'] != null && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${r['error']}')));
-      }
+    // Parece un «lo quiero»: se ve «Separando…» al instante y el servidor confirma (nunca «es tuyo» antes).
+    if (commentToHold && !(live?['isHost'] == true) && _looksLikeHold.hasMatch(text) && !text.contains('?')) showNotice({'status': 'PENDING'});
+    socket?.emitWithAck('chat', {'liveId': liveId, 'body': text.trim()}, ack: _onHoldAck);
+  }
+
+  static final _looksLikeHold = RegExp(r'^\s*(lo\s+(quiero|kiero)|m[ií]o|separo|#?\d{1,3})(\s|$|!)', caseSensitive: false);
+
+  void _onHoldAck(dynamic r) {
+    if (!mounted || r is! Map) return;
+    if (r['hold'] is Map) return showNotice(Map<String, dynamic>.from(r['hold'] as Map));
+    if (notice?['status'] == 'PENDING') setState(() => notice = null);
+    if (r['ok'] != true && r['error'] != null) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${r['error']}')));
+  }
+
+  /// Avisos de una línea que se van solos (4 s; elegir talla, 10 s).
+  void showNotice(Json n) {
+    _noticeTimer?.cancel();
+    setState(() => notice = n);
+    if (n['status'] == 'HELD') refreshHolds();
+    if (n['status'] == 'PENDING') return;
+    _noticeTimer = Timer(Duration(seconds: n['status'] == 'CHOOSE' ? 10 : 4), () {
+      if (mounted) setState(() => notice = null);
     });
+  }
+
+  void _holdOption(String productId, String option) {
+    showNotice({'status': 'PENDING'});
+    socket?.emitWithAck('hold', {'liveId': liveId, 'productId': productId, 'option': option}, ack: _onHoldAck);
+  }
+
+  void _unhold(String holdId) {
+    setState(() => notice = null);
+    socket?.emitWithAck('unhold', {'liveId': liveId, 'holdId': holdId}, ack: (_) => refreshHolds());
+  }
+
+  /// Aviso privado de «Comenta y es tuyo» (solo lo ve quien escribió).
+  Widget noticeLayer() {
+    final n = notice;
+    if (n == null) return const SizedBox.shrink();
+    final title = (n['product'] as Map?)?['title'] ?? '';
+    Widget btn(String t, VoidCallback onTap, {bool primary = true}) => Padding(
+          padding: const EdgeInsets.only(left: 6),
+          child: primary
+              ? FilledButton(onPressed: onTap, style: FilledButton.styleFrom(backgroundColor: ink, foregroundColor: Colors.white, minimumSize: const Size(0, 36), padding: const EdgeInsets.symmetric(horizontal: 12)), child: Text(t))
+              : OutlinedButton(onPressed: onTap, style: OutlinedButton.styleFrom(foregroundColor: ink, minimumSize: const Size(0, 36), padding: const EdgeInsets.symmetric(horizontal: 12)), child: Text(t)),
+        );
+    final (String text, List<Widget> actions) = switch (n['status']) {
+      'PENDING' => ('Separando…', <Widget>[]),
+      'HELD' => (
+          '¡Es tuyo! $title${n['option'] != null ? ' · ${n['option']}' : ''} · 30 min',
+          [btn('Pagar', () => openBag(context)), btn('Deshacer', () => _unhold((n['hold'] as Map)['id'] as String), primary: false)],
+        ),
+      'CHOOSE' => (
+          '¿Cuál quieres?',
+          [
+            for (final o in (n['options'] as List).cast<Map>())
+              if ((o['stock'] as int? ?? 0) > 0) btn('${o['label']}', () => _holdOption((n['product'] as Map)['id'] as String, '${o['label']}'), primary: false),
+          ],
+        ),
+      'SOLD_OUT' => ('Se agotó $title', <Widget>[]),
+      'ALREADY' => ('Ya lo separaste: está en tu Bolsa', <Widget>[]),
+      'LIMIT' => ('Ya tienes 10 separados. Paga o quita alguno', <Widget>[]),
+      'OWN' => ('Es un producto de tu tienda', <Widget>[]),
+      'NO_PRODUCT' => ('Escribe el número del producto: lo ves en el Catálogo', <Widget>[]),
+      _ => ('Ese número no está en esta tienda', <Widget>[]),
+    };
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
+        constraints: const BoxConstraints(minHeight: 48),
+        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14)),
+        child: Row(children: [
+          Expanded(child: Text(text, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13))),
+          if (n['status'] == 'CHOOSE')
+            Flexible(flex: 2, child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: actions)))
+          else
+            ...actions,
+        ]),
+      ),
+    );
+  }
+
+  /// «Alguien separó · quedan N» para todos, sin nombre (si quien transmite lo tiene encendido).
+  Widget heldPillLayer() {
+    final h = heldPill;
+    if (h == null) return const SizedBox.shrink();
+    final left = h['stock'] as int? ?? 0;
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: _glass(
+          Row(mainAxisSize: MainAxisSize.min, children: [
+            const Icon(Icons.local_offer_outlined, color: Colors.white, size: 14),
+            const SizedBox(width: 6),
+            Flexible(child: Text('Alguien separó ${h['title']} · ${left > 0 ? 'quedan $left' : 'agotado'}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600))),
+          ]),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          radius: 999,
+        ),
+      ),
+    );
   }
 
   Widget videoLayer() {
@@ -249,18 +395,8 @@ mixin LiveRoom<T extends StatefulWidget> on State<T> {
   Widget topBar({List<Widget> extra = const []}) {
     final host = live?['host'] as Json?;
     return Row(children: [
-      _glass(
-        Row(mainAxisSize: MainAxisSize.min, children: [
-          Avatar(user: host, size: 30),
-          const SizedBox(width: 8),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 140),
-            child: Text('${host?['username'] ?? ''}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
-          ),
-        ]),
-        padding: const EdgeInsets.fromLTRB(4, 4, 12, 4),
-        radius: 999,
-      ),
+      // Solo la foto (el nombre queda para lectores de pantalla): deja espacio al video.
+      Semantics(label: '${host?['username'] ?? ''}', child: _glass(Avatar(user: host, size: 34), padding: const EdgeInsets.all(3), radius: 999)),
       const SizedBox(width: 8),
       if (!ended) const LiveBadge(),
       const SizedBox(width: 6),
@@ -281,6 +417,20 @@ mixin LiveRoom<T extends StatefulWidget> on State<T> {
   }
 }
 
+Widget roundAction(IconData icon, String label, VoidCallback onTap, {int badge = 0}) => Semantics(
+      button: true,
+      label: label,
+      child: InkWell(
+        onTap: onTap,
+        customBorder: const CircleBorder(),
+        child: _glass(
+          Badge(isLabelVisible: badge > 0, label: Text('$badge'), backgroundColor: fucsia, textColor: ink, child: Icon(icon, color: Colors.white)),
+          padding: const EdgeInsets.all(12),
+          radius: 999,
+        ),
+      ),
+    );
+
 // ======================= Ver un LIVE =======================
 
 class LiveViewerScreen extends StatefulWidget {
@@ -293,9 +443,8 @@ class LiveViewerScreen extends StatefulWidget {
 class _LiveViewerScreenState extends State<LiveViewerScreen> with LiveRoom {
   @override
   String get liveId => widget.liveId;
-  final _text = TextEditingController();
   String? _error;
-  bool _answering = false;
+  bool _answering = false, _chatOpen = false; // si la vendedora apagó los comentarios, se abren con un botón
 
   @override
   void initState() {
@@ -366,6 +515,7 @@ class _LiveViewerScreenState extends State<LiveViewerScreen> with LiveRoom {
               if (_error != null) Padding(padding: const EdgeInsets.all(16), child: Text(_error!, style: const TextStyle(color: Colors.white))),
               const SizedBox(height: 10),
               offerBanner(),
+              heldPillLayer(),
               const Spacer(),
               if (game != null) _gameCard(),
               if (ended)
@@ -373,47 +523,20 @@ class _LiveViewerScreenState extends State<LiveViewerScreen> with LiveRoom {
                   padding: const EdgeInsets.only(bottom: 12),
                   child: _glass(const Text('El LIVE terminó. Lo que separaste sigue en tu Bolsa.', style: TextStyle(color: Colors.white)), padding: const EdgeInsets.all(12), radius: 14),
                 ),
-              ConstrainedBox(constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.28), child: chatLayer()),
+              if (opt('showChat') || _chatOpen) ConstrainedBox(constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.28), child: chatLayer()),
               if (commerce && pinned != null) ...[const SizedBox(height: 10), _productCard(pinned!)],
+              noticeLayer(),
               const SizedBox(height: 10),
               Row(children: [
-                Expanded(
-                  child: _glass(
-                    TextField(
-                      controller: _text,
-                      enabled: !ended,
-                      readOnly: api.user.value == null, // sin cuenta: tocar ofrece crearla
-                      onTap: api.user.value == null ? () => requireAccount(context, 'para comentar') : null,
-                      style: const TextStyle(color: Colors.white),
-                      textInputAction: TextInputAction.send,
-                      maxLength: 200,
-                      onSubmitted: (v) {
-                        sendChat(v);
-                        _text.clear();
-                      },
-                      decoration: const InputDecoration(
-                        hintText: 'Comenta…',
-                        hintStyle: TextStyle(color: Colors.white70),
-                        filled: false,
-                        counterText: '',
-                        border: InputBorder.none,
-                        enabledBorder: InputBorder.none,
-                        focusedBorder: InputBorder.none,
-                        isDense: true,
-                        contentPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                      ),
-                    ),
-                    padding: EdgeInsets.zero,
-                    radius: 999,
-                  ),
-                ),
+                Expanded(child: chatInput(hint: commentToHold ? 'Escribe «lo quiero» o el número' : 'Comenta…')),
+                if (!opt('showChat')) ...[const SizedBox(width: 8), roundAction(_chatOpen ? Icons.speaker_notes_off_outlined : Icons.chat_bubble_outline, _chatOpen ? 'Ocultar comentarios' : 'Ver comentarios', () => setState(() => _chatOpen = !_chatOpen))],
                 if (commerce) ...[
                   const SizedBox(width: 8),
-                  _roundAction(Icons.grid_view_rounded, 'Catálogo', _catalog),
+                  roundAction(Icons.grid_view_rounded, 'Catálogo', _catalog),
                   const SizedBox(width: 8),
                   ValueListenableBuilder(
                     valueListenable: holdsCount,
-                    builder: (_, n, _) => _roundAction(Icons.shopping_bag_outlined, 'Bolsa', () => api.user.value == null ? requireAccount(context, 'para separar') : openBag(context), badge: n),
+                    builder: (_, n, _) => roundAction(Icons.shopping_bag_outlined, 'Bolsa', () => api.user.value == null ? requireAccount(context, 'para separar') : openBag(context), badge: n),
                   ),
                 ],
               ]),
@@ -423,20 +546,6 @@ class _LiveViewerScreenState extends State<LiveViewerScreen> with LiveRoom {
       ]),
     );
   }
-
-  Widget _roundAction(IconData icon, String label, VoidCallback onTap, {int badge = 0}) => Semantics(
-        button: true,
-        label: label,
-        child: InkWell(
-          onTap: onTap,
-          customBorder: const CircleBorder(),
-          child: _glass(
-            Badge(isLabelVisible: badge > 0, label: Text('$badge'), backgroundColor: fucsia, textColor: ink, child: Icon(icon, color: Colors.white)),
-            padding: const EdgeInsets.all(12),
-            radius: 999,
-          ),
-        ),
-      );
 
   Widget _productCard(Json p) {
     final o = offer != null && (offer!['product'] as Map)['id'] == p['id'] && DateTime.parse(offer!['endsAt'] as String).isAfter(DateTime.now()) ? offer : null;
@@ -449,7 +558,17 @@ class _LiveViewerScreenState extends State<LiveViewerScreen> with LiveRoom {
         const SizedBox(width: 12),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('${p['title']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
+            Row(children: [
+              // Número para «lo quiero 3» (solo si la vendedora usa «Separar comentando»).
+              if (commentToHold && p['code'] != null)
+                Container(
+                  margin: const EdgeInsets.only(right: 6),
+                  padding: const EdgeInsets.symmetric(horizontal: 5),
+                  decoration: BoxDecoration(border: Border.all(color: ink, width: 1.5), borderRadius: BorderRadius.circular(6)),
+                  child: Text('${p['code']}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12)),
+                ),
+              Expanded(child: Text('${p['title']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600))),
+            ]),
             Row(children: [
               Text(soles(o?['offerPrice'] ?? p['price']), style: display(17)),
               if (o != null) ...[const SizedBox(width: 6), Text(soles(p['price']), style: const TextStyle(color: muted, decoration: TextDecoration.lineThrough, fontSize: 12))],
@@ -537,7 +656,7 @@ class CatalogSheet extends StatelessWidget {
                     for (final p in items)
                       ListTile(
                         leading: productImage(p, w: 48, h: 60, radius: 10),
-                        title: Text('${p['title']}', maxLines: 1, overflow: TextOverflow.ellipsis),
+                        title: Text('${p['code'] != null ? '${p['code']} · ' : ''}${p['title']}', maxLines: 1, overflow: TextOverflow.ellipsis),
                         subtitle: Row(children: [
                           Text(soles(p['offerPrice'] ?? p['price']), style: const TextStyle(fontWeight: FontWeight.w700, color: ink)),
                           const SizedBox(width: 8),
@@ -1181,16 +1300,115 @@ class _BroadcastScreenState extends State<BroadcastScreen> with LiveRoom, Widget
         ],
       ),
     );
-    if (ok != true) return;
-    try {
-      await api.request('POST', '/lives/$liveId/end');
-    } catch (e) {
-      // Si no se pudo cerrar, se queda aquí: salir dejaría el LIVE al aire sin forma de volver.
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('No se pudo terminar el LIVE: ${errorText(e)}. Inténtalo de nuevo.')));
-      return;
-    }
-    if (mounted) Navigator.pop(context);
+    if (ok != true || !mounted) return;
+    // Se sale al instante; el cierre va al servidor por detrás. Si falla, se ofrece reintentar
+    // (y sin video el servidor lo termina solo a los 15 min).
+    final messenger = ScaffoldMessenger.of(context);
+    ended = true;
+    Navigator.pop(context);
+    Future<void> send() => api.request('POST', '/lives/$liveId/end').then((_) {}, onError: (Object e) {
+          messenger.showSnackBar(SnackBar(
+            content: Text('No se pudo terminar el LIVE: ${errorText(e)}'),
+            duration: const Duration(seconds: 10),
+            action: SnackBarAction(label: 'Reintentar', onPressed: () => send()),
+          ));
+        });
+    send();
   }
+
+  /// Cambia una opción del LIVE; quien mira la recibe al instante por el socket.
+  Future<void> _setOption(String key, bool value) async {
+    final before = live?['settings'];
+    setState(() => live = {...?live, 'settings': {...?(before as Map?), key: value}});
+    try {
+      await api.request('PATCH', '/lives/$liveId/settings', body: {key: value});
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => live = {...?live, 'settings': before});
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorText(e))));
+    }
+  }
+
+  /// Quién separó qué: solo lo ve quien transmite.
+  Future<void> _holdsSheet() => showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        builder: (_) => SizedBox(
+          height: MediaQuery.sizeOf(context).height * 0.6,
+          child: Column(children: [
+            Padding(padding: const EdgeInsets.all(16), child: Text('Separaciones', style: display(20))),
+            Expanded(
+              child: ((_stats?['recent'] as List?) ?? const []).isEmpty
+                  ? const Center(child: Text('Aún nadie separó', style: TextStyle(color: muted)))
+                  : ListView(children: [for (final h in (_stats!['recent'] as List).cast<Map>()) _holdTile(h)]),
+            ),
+          ]),
+        ),
+      );
+
+  Widget _holdTile(Map h, {bool light = false}) {
+    final ago = DateTime.now().difference(DateTime.parse(h['createdAt'] as String));
+    final when = ago.inMinutes < 1 ? 'hace ${ago.inSeconds} s' : 'hace ${ago.inMinutes} min';
+    final what = '${(h['product'] as Map)['title']}${h['option'] != null ? ' · ${h['option']}' : ''}';
+    if (light) return Text('@${(h['user'] as Map)['username']} · $what · $when', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 12));
+    return ListTile(
+      title: Text('@${(h['user'] as Map)['username']}', style: const TextStyle(fontWeight: FontWeight.w700)),
+      subtitle: Text('$what · $when'),
+      trailing: h['status'] == 'ORDERED' ? const Text('En pedido', style: TextStyle(color: muted, fontSize: 12)) : null,
+    );
+  }
+
+  /// Un solo botón para pausar/reanudar, terminar y las opciones de este LIVE.
+  Future<void> _options() => showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        builder: (c) => SafeArea(
+          child: StatefulBuilder(builder: (c, setSheet) {
+            Widget toggle(String key, String title, String sub, {bool byDefault = true}) => SwitchListTile(
+                  title: Text(title),
+                  subtitle: Text(sub),
+                  value: opt(key, byDefault),
+                  onChanged: (v) async {
+                    final f = _setOption(key, v);
+                    setSheet(() {});
+                    await f;
+                    setSheet(() {});
+                  },
+                );
+            final commerce = live?['mode'] == 'COMMERCE';
+            return SingleChildScrollView(
+              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            ListTile(
+              leading: Icon(_paused ? Icons.play_arrow_rounded : Icons.pause_rounded),
+              title: Text(_paused ? 'Reanudar' : 'Pausar'),
+              subtitle: Text(_paused ? 'Vuelven la cámara y el micrófono' : 'Quien mira ve "LIVE en pausa"'),
+              onTap: () {
+                Navigator.pop(c);
+                _autoPaused = false;
+                _setPaused(!_paused);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.stop_circle_outlined, color: Colors.red),
+              title: const Text('Terminar LIVE', style: TextStyle(color: Colors.red)),
+              onTap: () {
+                Navigator.pop(c);
+                _end();
+              },
+            ),
+            const Divider(),
+            Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 0), child: Text('Configuración de este LIVE', style: display(16))),
+            if (commerce) ...[
+              toggle('commentToHold', 'Separar comentando', '«lo quiero», «mío», «separo» o el número del producto'),
+              toggle('announce', 'Avisar a todos «Alguien separó»', 'Sin nombre, en una pastilla chica'),
+              toggle('showHolds', 'Mostrar mis separaciones', 'Quién separó, encima del video (solo tú lo ves)', byDefault: false),
+            ],
+            toggle('showChat', 'Comentarios sobre el video', 'Apagado: quien mira los abre con un botón'),
+          ]),
+            );
+          }),
+        ),
+      );
 
   Future<void> _tools() async {
     final items = ((await api.request('GET', '/lives/$liveId/catalog')) as List).cast<Json>();
@@ -1224,14 +1442,24 @@ class _BroadcastScreenState extends State<BroadcastScreen> with LiveRoom, Widget
                   Padding(
                     padding: const EdgeInsets.only(top: 10),
                     child: Row(children: [
-                      _stat('${_stats!['held']}', 'separados'),
+                      InkWell(onTap: _holdsSheet, borderRadius: BorderRadius.circular(999), child: _stat('${_stats!['held']}', 'separados ›')),
                       const SizedBox(width: 8),
                       _stat('${_stats!['orders']}', 'pedidos'),
                       if (secondsLeft != null) ...[const SizedBox(width: 8), _stat('${(secondsLeft / 60).floor()}', 'min restantes')],
                     ]),
                   ),
+                if (commerce && opt('showHolds', false) && ((_stats?['recent'] as List?) ?? const []).isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: _glass(
+                      Column(crossAxisAlignment: CrossAxisAlignment.start, children: [for (final h in (_stats!['recent'] as List).take(3).cast<Map>()) _holdTile(h, light: true)]),
+                      padding: const EdgeInsets.all(10),
+                      radius: 14,
+                    ),
+                  ),
                 const SizedBox(height: 10),
                 offerBanner(),
+                heldPillLayer(),
                 const Spacer(),
                 if (game != null && result?['gameId'] != game!['id'])
                   _glass(Text('Trivia en curso: ${game!['question']}', style: const TextStyle(color: Colors.white)), padding: const EdgeInsets.all(12), radius: 14),
@@ -1258,30 +1486,10 @@ class _BroadcastScreenState extends State<BroadcastScreen> with LiveRoom, Widget
                   ),
                 const SizedBox(height: 10),
                 Row(children: [
-                  if (commerce)
-                    Expanded(
-                      child: FilledButton.icon(
-                        style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: ink),
-                        icon: const Icon(Icons.local_offer_outlined),
-                        label: const Text('Productos, ofertas y juegos'),
-                        onPressed: ended ? null : _tools,
-                      ),
-                    )
-                  else
-                    const Spacer(),
+                  Expanded(child: chatInput(hint: 'Responde al chat…')),
+                  if (commerce) ...[const SizedBox(width: 8), roundAction(Icons.local_offer_outlined, 'Productos, ofertas y juegos', ended ? () {} : _tools)],
                   const SizedBox(width: 8),
-                  IconButton.filled(
-                    tooltip: _paused ? 'Reanudar' : 'Pausar',
-                    style: IconButton.styleFrom(backgroundColor: Colors.white, foregroundColor: ink, minimumSize: const Size(52, 52)),
-                    onPressed: ended ? null : () => _setPaused(!_paused),
-                    icon: Icon(_paused ? Icons.play_arrow_rounded : Icons.pause_rounded),
-                  ),
-                  const SizedBox(width: 8),
-                  FilledButton(
-                    style: FilledButton.styleFrom(backgroundColor: fucsia, foregroundColor: ink, minimumSize: const Size(100, 52)),
-                    onPressed: _end,
-                    child: const Text('Terminar'),
-                  ),
+                  roundAction(_paused ? Icons.play_arrow_rounded : Icons.more_horiz_rounded, 'Opciones del LIVE', _options),
                 ]),
               ]),
             ),
