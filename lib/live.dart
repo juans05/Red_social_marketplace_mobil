@@ -735,6 +735,9 @@ class _CreateScreenState extends State<CreateScreen> with Busy {
   late CreateMode _mode = widget.mode;
   late bool _commerce = widget.commerce;
   String _audience = 'PUBLIC'; // amigos y súper amigos: solo LIVE social
+  // Opciones del LIVE elegidas antes de empezar (las mismas del botón ⋯ durante la transmisión).
+  static const _defaultOpts = {'commentToHold': true, 'announce': true, 'showHolds': false, 'showChat': true};
+  final _opts = Map<String, bool>.of(_defaultOpts);
   int? _credits;
   lk.LocalVideoTrack? _cam;
   var _pos = lk.CameraPosition.front;
@@ -821,6 +824,8 @@ class _CreateScreenState extends State<CreateScreen> with Busy {
         await api.request('POST', '/lives/${l['id']}/end').catchError((_) => null);
         rethrow;
       }
+      final changed = {for (final e in _opts.entries) if (e.value != _defaultOpts[e.key]) e.key: e.value};
+      if (changed.isNotEmpty) await api.request('PATCH', '/lives/${l['id']}/settings', body: changed).catchError((_) => null); // si falla, se cambian con ⋯
       await api.request('POST', '/lives/${l['id']}/start');
       await _stopCamera();
       nav.pushReplacement(MaterialPageRoute(fullscreenDialog: true, builder: (_) => BroadcastScreen(liveId: l['id'] as String, camera: _pos)));
@@ -1110,7 +1115,7 @@ class _CreateScreenState extends State<CreateScreen> with Busy {
         builder: (c) => Padding(
           padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + MediaQuery.viewInsetsOf(c).bottom),
           child: SafeArea(
-            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               Text('Ajustes del LIVE', style: display(22)),
               const SizedBox(height: 12),
               _SheetCard(children: [
@@ -1132,6 +1137,25 @@ class _CreateScreenState extends State<CreateScreen> with Busy {
                 ),
               ]),
               const SizedBox(height: 10),
+              StatefulBuilder(builder: (c, setSheet) {
+                Widget toggle(String key, String title, String sub) => SwitchListTile(
+                      title: Text(title),
+                      subtitle: Text(sub),
+                      value: _opts[key]!,
+                      onChanged: (v) => setSheet(() => _opts[key] = v),
+                    );
+                return _SheetCard(children: [
+                  Align(alignment: Alignment.centerLeft, child: Padding(padding: const EdgeInsets.fromLTRB(16, 14, 16, 0), child: Text('Opciones del LIVE', style: display(16)))),
+                  if (_commerce) ...[
+                    toggle('commentToHold', 'Separar comentando', '«lo quiero», «mío», «separo» o el número del producto'),
+                    toggle('announce', 'Avisar a todos «Alguien separó»', 'Sin nombre, en una pastilla chica'),
+                    toggle('showHolds', 'Mostrar mis separaciones', 'Quién separó, encima del video (solo tú lo ves)'),
+                  ],
+                  toggle('showChat', 'Comentarios sobre el video', 'Apagado: quien mira los abre con un botón'),
+                  const Align(alignment: Alignment.centerLeft, child: Padding(padding: EdgeInsets.fromLTRB(16, 0, 16, 12), child: Text('Puedes cambiarlas en pleno LIVE con el botón ⋯.', style: TextStyle(color: muted, fontSize: 12)))),
+                ]);
+              }),
+              const SizedBox(height: 10),
               _SheetCard(children: [
                 _SheetRow(
                   icon: Icons.block_rounded,
@@ -1148,7 +1172,7 @@ class _CreateScreenState extends State<CreateScreen> with Busy {
                   onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SellerScreen())),
                 ),
               ]),
-            ]),
+            ])),
           ),
         ),
       );
