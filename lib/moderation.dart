@@ -81,6 +81,40 @@ class _ModerationScreenState extends State<ModerationScreen> with Busy {
     }
   }
 
+  /// Solo admin: carga manual de monedas, auditada.
+  Future<void> _coins() async {
+    final user = TextEditingController(), coins = TextEditingController(text: '100'), note = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => StatefulBuilder(builder: (c, set) {
+        final n = int.tryParse(coins.text.trim()) ?? 0;
+        final valid = user.text.trim().length >= 3 && n != 0 && n.abs() <= 100000 && note.text.trim().length >= 3;
+        return AlertDialog(
+          title: const Text('Monedas'),
+          content: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              TextField(controller: user, onChanged: (_) => set(() {}), decoration: const InputDecoration(labelText: 'Usuario (@nombre)')),
+              TextField(controller: coins, keyboardType: const TextInputType.numberWithOptions(signed: true), onChanged: (_) => set(() {}), decoration: const InputDecoration(labelText: 'Monedas (negativo para quitar)')),
+              TextField(controller: note, maxLength: 300, onChanged: (_) => set(() {}), decoration: const InputDecoration(labelText: 'Motivo (queda en el registro)')),
+            ]),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancelar')),
+            FilledButton(onPressed: valid ? () => Navigator.pop(c, true) : null, child: const Text('Guardar')),
+          ],
+        );
+      }),
+    );
+    if (ok != true || !mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final r = await api.request('POST', '/admin/coins', body: {'username': user.text.trim(), 'coins': int.parse(coins.text.trim()), 'note': note.text.trim()}) as Json;
+      messenger.showSnackBar(SnackBar(content: Text('Listo. Ahora tiene ${r['coins']} monedas')));
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text(errorText(e))));
+    }
+  }
+
   Future<void> _resolve(Json m, bool remove) async {
     final messenger = ScaffoldMessenger.of(context);
     try {
@@ -145,6 +179,13 @@ class _ModerationScreenState extends State<ModerationScreen> with Busy {
                 subtitle: const Text('Saldo de cada tienda y asignar minutos'),
                 trailing: const Icon(Icons.chevron_right_rounded),
                 onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AdminStoresScreen(minutes: true))),
+              ),
+              ListTile(
+                leading: const Icon(Icons.toll_outlined),
+                title: const Text('Monedas', style: TextStyle(fontWeight: FontWeight.w700)),
+                subtitle: const Text('Cargar o quitar monedas a una persona (mientras no exista la compra en la web)'),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: _coins,
               ),
               const Divider(height: 1),
             ],

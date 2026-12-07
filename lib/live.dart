@@ -95,7 +95,8 @@ mixin LiveRoom<T extends StatefulWidget> on State<T> {
   Timer? ticker;
   final chatText = TextEditingController();
   Json? notice, heldPill; // aviso privado de «Comenta y es tuyo» y pastilla «Alguien separó»
-  Timer? _noticeTimer, _pillTimer;
+  Json? bigGift; // regalo grande en el centro de la pantalla unos segundos
+  Timer? _noticeTimer, _pillTimer, _giftTimer;
 
   /// Opciones del LIVE que elige quien transmite (botón ⋯).
   bool opt(String k, [bool byDefault = true]) => ((live?['settings'] as Map?)?[k] as bool?) ?? byDefault;
@@ -132,6 +133,19 @@ mixin LiveRoom<T extends StatefulWidget> on State<T> {
       if (offer != null && (offer!['product'] as Map)['id'] == m['productId'] && m['offerUnitsLeft'] != null) offer = {...offer!, 'unitsLeft': m['offerUnitsLeft']};
     });
     on('ended', (_) => ended = true);
+    on('gift', (d) {
+      final g = Map<String, dynamic>.from(d as Map);
+      final n = g['count'] as int? ?? 1;
+      chat.add({'id': 'gift-${g['id']}', 'user': g['user'], 'body': 'mandó ${n > 1 ? '$n ' : ''}${g['name']} ${g['emoji']}'});
+      if (chat.length > 60) chat.removeAt(0);
+      if ((g['coins'] as int? ?? 0) >= 100) {
+        bigGift = g;
+        _giftTimer?.cancel();
+        _giftTimer = Timer(const Duration(seconds: 3), () {
+          if (mounted) setState(() => bigGift = null);
+        });
+      }
+    });
     on('settings', (d) => live = {...?live, 'settings': Map<String, dynamic>.from(d as Map)});
     on('held', (d) {
       heldPill = Map<String, dynamic>.from(d as Map);
@@ -182,6 +196,7 @@ mixin LiveRoom<T extends StatefulWidget> on State<T> {
     ticker?.cancel();
     _noticeTimer?.cancel();
     _pillTimer?.cancel();
+    _giftTimer?.cancel();
     chatText.dispose();
     socket?.dispose();
     room?.removeListener(_onRoom);
@@ -301,6 +316,25 @@ mixin LiveRoom<T extends StatefulWidget> on State<T> {
           else
             ...actions,
         ]),
+      ),
+    );
+  }
+
+  /// Regalo grande (100 monedas o más) en el centro, con el nombre de quien lo manda. Los chicos van al chat.
+  Widget giftLayer() {
+    final g = bigGift;
+    if (g == null) return const SizedBox.shrink();
+    final n = g['count'] as int? ?? 1;
+    return IgnorePointer(
+      child: Center(
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 16),
+          decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.92), borderRadius: BorderRadius.circular(20)),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Text('${g['emoji']}', style: const TextStyle(fontSize: 64)),
+            Text('${(g['user'] as Map)['username']} mandó ${n > 1 ? '$n× ' : 'un '}${g['name']}', style: const TextStyle(fontWeight: FontWeight.w800)),
+          ]),
+        ),
       ),
     );
   }
@@ -531,6 +565,10 @@ class _LiveViewerScreenState extends State<LiveViewerScreen> with LiveRoom {
               Row(children: [
                 Expanded(child: chatInput(hint: commentToHold ? 'Escribe «lo quiero» o el número' : 'Comenta…')),
                 if (!opt('showChat')) ...[const SizedBox(width: 8), roundAction(_chatOpen ? Icons.speaker_notes_off_outlined : Icons.chat_bubble_outline, _chatOpen ? 'Ocultar comentarios' : 'Ver comentarios', () => setState(() => _chatOpen = !_chatOpen))],
+                if (!ended && live?['isHost'] != true) ...[
+                  const SizedBox(width: 8),
+                  roundAction(Icons.card_giftcard_rounded, 'Regalos', () => api.user.value == null ? requireAccount(context, 'para regalar') : showGiftSheet(context, liveId, (live?['host'] as Map?)?['username'] as String?)),
+                ],
                 if (commerce) ...[
                   const SizedBox(width: 8),
                   roundAction(Icons.grid_view_rounded, 'Catálogo', _catalog),
@@ -544,6 +582,7 @@ class _LiveViewerScreenState extends State<LiveViewerScreen> with LiveRoom {
             ]),
           ),
         ),
+        giftLayer(),
       ]),
     );
   }
@@ -631,6 +670,100 @@ class _LiveViewerScreenState extends State<LiveViewerScreen> with LiveRoom {
             ),
           ),
       ]),
+    );
+  }
+}
+
+// ======================= Regalos =======================
+
+/// Panel de regalos. Muestra el saldo y gasta monedas; no hay «Recargar», enlaces ni precios en soles (regla de Google Play:
+/// las monedas se compran solo en la web, y la app no dice dónde).
+Future<void> showGiftSheet(BuildContext context, String liveId, String? host) =>
+    showModalBottomSheet<void>(context: context, isScrollControlled: true, builder: (_) => _GiftSheet(liveId: liveId, host: host));
+
+class _GiftSheet extends StatefulWidget {
+  const _GiftSheet({required this.liveId, this.host});
+  final String liveId;
+  final String? host;
+  @override
+  State<_GiftSheet> createState() => _GiftSheetState();
+}
+
+class _GiftSheetState extends State<_GiftSheet> with Busy {
+  Json? _w;
+  String? _gift;
+  int _count = 1;
+
+  @override
+  void initState() {
+    super.initState();
+    run(() async => _w = await api.request('GET', '/wallet/me') as Json);
+  }
+
+  Future<void> _send(Json g) => run(() async {
+        final r = await api.request('POST', '/lives/${widget.liveId}/gifts', body: {'giftId': g['id'], 'count': _count}) as Json;
+        _w = {..._w!, 'coins': r['coins']};
+      });
+
+  @override
+  Widget build(BuildContext context) {
+    final w = _w;
+    final gifts = ((w?['gifts'] as List?) ?? const []).cast<Json>();
+    final coins = w?['coins'] as int? ?? 0;
+    final g = gifts.where((x) => x['id'] == _gift).firstOrNull;
+    final cost = g == null ? 0 : (g['coins'] as int) * _count;
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(children: [
+            Expanded(child: Text(widget.host == null ? 'Regalar' : 'Regalar a @${widget.host}', style: display(18))),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(color: line, borderRadius: BorderRadius.circular(999)),
+              child: Text('🪙 $coins', style: const TextStyle(fontWeight: FontWeight.w700)),
+            ),
+          ]),
+          const SizedBox(height: 12),
+          if (w == null) const LinearProgressIndicator(),
+          GridView.count(
+            crossAxisCount: 4,
+            shrinkWrap: true,
+            mainAxisSpacing: 6,
+            crossAxisSpacing: 6,
+            childAspectRatio: 0.85,
+            physics: const NeverScrollableScrollPhysics(),
+            children: [
+              for (final x in gifts)
+                InkWell(
+                  onTap: () => setState(() => _gift = x['id'] as String),
+                  borderRadius: BorderRadius.circular(12),
+                  child: Container(
+                    decoration: BoxDecoration(color: line.withValues(alpha: 0.5), borderRadius: BorderRadius.circular(12), border: Border.all(color: _gift == x['id'] ? ink : Colors.transparent, width: 2)),
+                    child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                      Text('${x['emoji']}', style: const TextStyle(fontSize: 28)),
+                      Text('${x['name']}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                      Text('🪙 ${x['coins']}', style: const TextStyle(fontSize: 11, color: muted)),
+                    ]),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(children: [
+            const Expanded(child: Text('Cantidad')),
+            for (final n in ((w?['counts'] as List?) ?? const [1]).cast<int>())
+              Padding(padding: const EdgeInsets.only(left: 6), child: ChoiceChip(label: Text(n == 1 ? '1' : '×$n'), selected: _count == n, onSelected: (_) => setState(() => _count = n))),
+          ]),
+          const SizedBox(height: 6),
+          errorLine(context),
+          if (g != null && cost > coins)
+            Padding(padding: const EdgeInsets.only(bottom: 6), child: Text('Te faltan ${cost - coins} monedas', textAlign: TextAlign.center, style: const TextStyle(color: muted)))
+          else
+            const Padding(padding: EdgeInsets.only(bottom: 6), child: Text('Un regalo enviado no se devuelve.', textAlign: TextAlign.center, style: TextStyle(color: muted, fontSize: 12))),
+          submit(g == null ? 'Elige un regalo' : 'Enviar ${_count > 1 ? '$_count× ' : ''}${g['name']} · $cost monedas', g == null || cost > coins ? null : () => _send(g)),
+        ]),
+      ),
     );
   }
 }
@@ -1519,6 +1652,7 @@ class _BroadcastScreenState extends State<BroadcastScreen> with LiveRoom, Widget
               ]),
             ),
           ),
+          giftLayer(),
         ]),
       ),
     );
