@@ -1970,6 +1970,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> with Busy {
       'ORDER_UPDATED' => orderNotice('${p['status']}'),
       'SYSTEM' => switch (p['kind']) {
           'COMMUNITY_PAYMENT_PENDING' => 'Tienes un pago de membresía por revisar en tu comunidad',
+          'COMMUNITY_PAYMENT_CULQI' => 'Recibiste un pago de membresía con tarjeta o Yape',
           'COMMUNITY_PAYMENT_APPROVED' => 'Aprobaron tu pago: ya tienes acceso a la comunidad por 30 días',
           'COMMUNITY_PAYMENT_REJECTED' => 'Rechazaron tu pago de membresía${p['reason'] == null ? '' : ': ${p['reason']}'}',
           'STORE_VERIFICATION' when p['status'] == 'APPROVED' => '¡Tu tienda fue aprobada! Ya puedes hacer LIVE de venta',

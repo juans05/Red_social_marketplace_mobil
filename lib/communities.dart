@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:video_player/video_player.dart';
+import 'package:webview_flutter/webview_flutter.dart';
 import 'api.dart';
 import 'live.dart' show openLive;
 import 'main.dart' show Busy;
@@ -1026,8 +1027,21 @@ class _MembershipScreenState extends State<MembershipScreen> with Busy {
   late final _price = TextEditingController(text: widget.community['price'] == null ? '' : '${num.parse('${widget.community['price']}')}');
   late final _yape = TextEditingController(text: (widget.community['yapeNumber'] as String?) ?? '');
   late final _plin = TextEditingController(text: (widget.community['plinNumber'] as String?) ?? '');
+  late bool _culqi = widget.community['culqi'] == true;
+  final _pk = TextEditingController(), _sk = TextEditingController();
 
-  bool get _valid => !_paid || ((num.tryParse(_price.text.replaceAll(',', '.')) ?? 0) >= 1 && (_yape.text.trim().isNotEmpty || _plin.text.trim().isNotEmpty));
+  bool get _valid =>
+      !_paid || ((num.tryParse(_price.text.replaceAll(',', '.')) ?? 0) >= 1 && (_culqi || _yape.text.trim().isNotEmpty || _plin.text.trim().isNotEmpty));
+
+  // La llave secreta va al servidor (se guarda cifrada) y no vuelve a mostrarse.
+  Future<void> _connect(bool on) => run(() async {
+        final path = '/communities/${widget.community['id']}/culqi';
+        final c = on
+            ? await api.request('PUT', path, body: {'publicKey': _pk.text.trim(), 'secretKey': _sk.text.trim()}) as Json
+            : await api.request('DELETE', path) as Json;
+        _sk.clear();
+        setState(() => _culqi = c['culqi'] == true);
+      });
 
   Future<void> _save() => run(() async {
         final nav = Navigator.of(context);
@@ -1065,6 +1079,32 @@ class _MembershipScreenState extends State<MembershipScreen> with Busy {
               'Cada miembro te paga directo a tu Yape o Plin y sube su comprobante. Tú lo apruebas y tiene 30 días de acceso; '
               'cuando vence, renueva. Quienes ya eran miembros siguen entrando sin pagar.',
             ),
+            const SizedBox(height: 24),
+            Text('Cobrar con tarjeta y Yape en la app', style: display(17)),
+            const SizedBox(height: 6),
+            if (_culqi) ...[
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.verified_rounded, color: green),
+                title: const Text('Tu cuenta Culqi está conectada'),
+                subtitle: const Text('El pago entra a tu Culqi y el acceso se activa al instante'),
+                trailing: TextButton(onPressed: loading ? null : () => _connect(false), child: const Text('Quitar')),
+              ),
+            ] else ...[
+              _Info('Con tu cuenta de Culqi, los miembros pagan con tarjeta o Yape sin salir de la app y entran al instante, sin que revises capturas. '
+                  'Copia las llaves de tu CulqiPanel → Desarrollo → API Keys. Precio mínimo S/ 3.'),
+              const SizedBox(height: 12),
+              TextField(controller: _pk, onChanged: (_) => setState(() {}), decoration: const InputDecoration(labelText: 'Llave pública (pk_…)')),
+              const SizedBox(height: 12),
+              TextField(controller: _sk, obscureText: true, onChanged: (_) => setState(() {}), decoration: const InputDecoration(labelText: 'Llave secreta (sk_…)')),
+              const SizedBox(height: 8),
+              OutlinedButton(
+                onPressed: loading || !_pk.text.trim().startsWith('pk_') || !_sk.text.trim().startsWith('sk_') ? null : () => _connect(true),
+                child: const Text('Conectar Culqi'),
+              ),
+            ],
+            const SizedBox(height: 8),
+            const Text('Tapza cobra una comisión del 5% por cada pago hecho en la app.', style: TextStyle(color: muted, fontSize: 12)),
           ] else
             _Info('Cualquiera puede unirse con un toque.'),
           errorLine(context),
@@ -1113,10 +1153,20 @@ class _CommunityPayScreenState extends State<CommunityPayScreen> with Busy {
         nav.pop(c);
       });
 
+  // Tarjeta o Yape con la cuenta Culqi del dueño: página segura de Culqi dentro de la app, acceso al instante.
+  Future<void> _culqi() => run(() async {
+        final nav = Navigator.of(context);
+        final id = widget.community['id'] as String;
+        final r = await api.request('POST', '/communities/$id/culqi/checkout') as Json;
+        final paid = await nav.push<bool>(MaterialPageRoute(builder: (_) => CulqiPayScreen(url: r['url'] as String)));
+        if (paid == true) nav.pop(await api.request('GET', '/communities/$id') as Json);
+      });
+
   @override
   Widget build(BuildContext context) {
     final c = widget.community;
     final number = (_method == 'YAPE' ? c['yapeNumber'] : c['plinNumber']) as String?;
+    final manual = c['yapeNumber'] != null || c['plinNumber'] != null;
     return Scaffold(
       appBar: AppBar(title: const Text('Unirme')),
       body: ListView(padding: const EdgeInsets.all(20), children: [
@@ -1124,6 +1174,17 @@ class _CommunityPayScreenState extends State<CommunityPayScreen> with Busy {
         const SizedBox(height: 4),
         Text('${priceLabel(c['price'])} · 30 días de acceso', style: const TextStyle(color: muted)),
         const SizedBox(height: 20),
+        if (c['culqi'] == true) ...[
+          submit('Pagar ${soles(c['price'])} con tarjeta o Yape', _culqi),
+          const SizedBox(height: 6),
+          const Text('Entras al instante. Pago seguro con Culqi.', textAlign: TextAlign.center, style: TextStyle(color: muted, fontSize: 13)),
+          if (manual) ...[
+            const SizedBox(height: 24),
+            const Text('O paga directo al dueño y sube tu captura', style: TextStyle(fontWeight: FontWeight.w700)),
+            const SizedBox(height: 12),
+          ],
+        ],
+        if (manual) ...[
         SegmentedButton<String>(
           segments: [
             if (c['yapeNumber'] != null) const ButtonSegment(value: 'YAPE', label: Text('Yape')),
@@ -1167,9 +1228,12 @@ class _CommunityPayScreenState extends State<CommunityPayScreen> with Busy {
         TextField(controller: _code, decoration: const InputDecoration(labelText: 'Código de operación (opcional)')),
         const SizedBox(height: 12),
         _Info('El dueño revisa tu pago y te avisamos al aprobarlo. Ahí entras a la comunidad por 30 días.'),
+        ],
         errorLine(context),
-        const SizedBox(height: 20),
-        submit('Enviar pago', _receipt == null ? null : _send),
+        if (manual) ...[
+          const SizedBox(height: 20),
+          submit('Enviar pago', _receipt == null ? null : _send),
+        ],
       ]),
     );
   }
@@ -1264,5 +1328,31 @@ class _CommunityPaymentsScreenState extends State<CommunityPaymentsScreen> with 
               ),
           ]),
         ),
+      );
+}
+
+/// Página de pago de Culqi (tarjeta, Yape y 3DS del banco) servida por el backend. Devuelve true si se pagó.
+class CulqiPayScreen extends StatefulWidget {
+  const CulqiPayScreen({super.key, required this.url});
+  final String url;
+  @override
+  State<CulqiPayScreen> createState() => _CulqiPayScreenState();
+}
+
+class _CulqiPayScreenState extends State<CulqiPayScreen> {
+  late final _web = WebViewController()
+    ..setJavaScriptMode(JavaScriptMode.unrestricted)
+    ..addJavaScriptChannel('TapzaPay', onMessageReceived: (m) {
+      if (m.message == 'PAID' && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('¡Pago aprobado! Ya tienes acceso por 30 días')));
+        Navigator.pop(context, true);
+      }
+    })
+    ..loadRequest(Uri.parse(widget.url));
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('Pago seguro')),
+        body: WebViewWidget(controller: _web),
       );
 }
