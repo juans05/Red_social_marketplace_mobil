@@ -43,3 +43,6 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# Datos de compilación (Firebase); copia prod.example.json
+prod.json

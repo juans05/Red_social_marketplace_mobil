@@ -1,0 +1,7 @@
+{
+  "FCM_API_KEY": "...",
+  "FCM_APP_ID": "...",
+  "FCM_SENDER_ID": "...",
+  "FCM_PROJECT_ID": "...",
+  "API_URL": "https://redsocialmarketplacebackednd-production.up.railway.app/api/v1"
+}
