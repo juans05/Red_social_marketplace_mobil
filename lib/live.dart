@@ -963,7 +963,7 @@ class _CreateScreenState extends State<CreateScreen> with Busy {
           const SizedBox(height: 8),
           Text('Sube un video de tu galería', textAlign: TextAlign.center, style: display(20, color: Colors.white)),
           const SizedBox(height: 4),
-          const Text('Hasta 5 minutos. Lo revisamos antes de publicarlo.', textAlign: TextAlign.center, style: TextStyle(color: Colors.white70)),
+          const Text('Hasta 5 minutos. Se publica al toque.', textAlign: TextAlign.center, style: TextStyle(color: Colors.white70)),
           const SizedBox(height: 16),
           FilledButton.icon(
             style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: ink, minimumSize: const Size.fromHeight(54)),

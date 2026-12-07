@@ -155,7 +155,7 @@ class _ModerationScreenState extends State<ModerationScreen> with Busy {
               const Padding(padding: EdgeInsets.fromLTRB(16, 0, 16, 4), child: Text('Videos', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16))),
             ],
             if (!loading && error == null && _queue.isEmpty)
-              const Padding(padding: EdgeInsets.all(32), child: Text('No hay videos pendientes', textAlign: TextAlign.center)),
+              const Padding(padding: EdgeInsets.all(32), child: Text('No hay videos por revisar', textAlign: TextAlign.center)),
             for (final v in _queue)
               ListTile(
                 leading: SizedBox(
@@ -163,6 +163,7 @@ class _ModerationScreenState extends State<ModerationScreen> with Busy {
                     child: v['thumbnailUrl'] == null ? const Icon(Icons.movie) : Image.network(v['thumbnailUrl'] as String, fit: BoxFit.cover)),
                 title: Text('@${(v['owner'] as Json)['username']} · ${v['caption'] ?? 'sin descripción'}', maxLines: 1, overflow: TextOverflow.ellipsis),
                 subtitle: Text([
+                  if (v['status'] == 'READY') 'Ya publicado',
                   if ((v['reports'] as List).isNotEmpty) '${(v['reports'] as List).length} denuncia(s)',
                   ...(v['reviewFlags'] as List).map((f) => '$f'),
                   if ((v['ownerStrikes'] as int) > 0) 'Autor con ${v['ownerStrikes']} strike(s)',
@@ -267,16 +268,16 @@ class _ReviewScreenState extends State<ReviewScreen> with Busy {
               ),
             errorLine(context),
             const SizedBox(height: 16),
-            submit('Aprobar', () => _approve(false)),
+            submit(v['status'] == 'READY' ? 'Está bien (marcar revisado)' : 'Aprobar', () => _approve(false)),
             const SizedBox(height: 8),
             OutlinedButton(
                 onPressed: loading ? null : () => _approve(true),
-                child: const Text('Aprobar limitado (solo perfil y seguidores)')),
+                child: const Text('Limitar (solo perfil y seguidores)')),
             const SizedBox(height: 8),
             TextButton(
               onPressed: loading ? null : _reject,
               style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
-              child: const Text('Rechazar y retirar'),
+              child: Text(v['status'] == 'READY' ? 'Bloquear y retirar' : 'Rechazar y retirar'),
             ),
           ]),
         ),

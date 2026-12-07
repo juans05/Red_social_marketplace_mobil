@@ -661,14 +661,14 @@ VideoQuality? shortQuality(double seconds, int bytes) {
   return seconds > 180 ? VideoQuality.Res960x540Quality : VideoQuality.Res1280x720Quality;
 }
 
-/// Elegir video de la galería, describirlo, declarar derechos y enviarlo a revisión.
+/// Elegir video de la galería, describirlo, declarar derechos y publicarlo.
 Future<void> publishVideoFlow(BuildContext context) async {
   final video = await ImagePicker().pickVideo(source: ImageSource.gallery);
   if (video == null || !context.mounted) return;
   await publishPickedVideo(context, video);
 }
 
-/// Describir, declarar derechos y enviar a revisión un video ya elegido.
+/// Describir, declarar derechos y publicar un video ya elegido.
 Future<void> publishPickedVideo(BuildContext context, XFile video) async {
   final messenger = ScaffoldMessenger.of(context);
   final MediaInfo info;
@@ -695,8 +695,9 @@ Future<void> publishPickedVideo(BuildContext context, XFile video) async {
       if (small?.path == null) throw ApiException(0, 'No pudimos preparar el video. Prueba con otro.');
       path = small!.path!;
     }
-    await api.publishVideo(path, caption: caption);
-    messenger.showSnackBar(const SnackBar(content: Text('Short enviado. Lo revisaremos antes de publicarlo y te avisaremos')));
+    final v = await api.publishVideo(path, caption: caption);
+    messenger.showSnackBar(SnackBar(
+        content: Text(v['status'] == 'READY' ? '¡Short publicado! Ya está en tu perfil' : 'Short enviado. Por el texto lo revisaremos antes de publicarlo y te avisaremos')));
   } catch (e) {
     messenger.showSnackBar(SnackBar(content: Text(errorText(e))));
   } finally {
