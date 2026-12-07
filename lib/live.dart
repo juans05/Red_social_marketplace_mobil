@@ -284,6 +284,7 @@ mixin LiveRoom<T extends StatefulWidget> on State<T> {
       'ALREADY' => ('Ya lo separaste: está en tu Bolsa', <Widget>[]),
       'LIMIT' => ('Ya tienes 10 separados. Paga o quita alguno', <Widget>[]),
       'OWN' => ('Es un producto de tu tienda', <Widget>[]),
+      'BUSY' => ('Un momento: estamos separando lo anterior', <Widget>[]),
       'NO_PRODUCT' => ('Escribe el número del producto: lo ves en el Catálogo', <Widget>[]),
       _ => ('Ese número no está en esta tienda', <Widget>[]),
     };
