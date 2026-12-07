@@ -8,6 +8,8 @@ environment:
 
 dependencies:
   cached_network_image: ^3.4.1
+  firebase_core: ^5.1.0
+  firebase_messaging: ^17.0.1
   flutter:
     sdk: flutter
   flutter_secure_storage: ^11.2.0

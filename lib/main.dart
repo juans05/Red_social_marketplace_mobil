@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'api.dart';
+import 'push.dart';
 import 'social.dart';
 import 'theme.dart';
 
@@ -14,6 +16,7 @@ Future<void> main() async {
     if (c != null) requireAccount(c);
   };
   runApp(const MainApp());
+  unawaited(Push.init());
 }
 
 final navigatorKey = GlobalKey<NavigatorState>();

@@ -107,7 +107,11 @@ class ApiClient {
   Future<void> resetPassword(String email, String code, String password) =>
       request('POST', '/auth/reset-password', body: {'email': email, 'code': code, 'password': password}, auth: false);
 
+  /// Se llama antes de cerrar la sesión en el servidor (push.dart borra el token de este teléfono).
+  Future<void> Function()? beforeLogout;
+
   Future<void> logout() async {
+    await beforeLogout?.call();
     if (_refresh != null) {
       try {
         await request('POST', '/auth/logout', body: {'refreshToken': _refresh});
