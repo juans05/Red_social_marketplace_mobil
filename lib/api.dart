@@ -66,15 +66,19 @@ class ApiClient {
 
   /// birthDate = 'AAAA-MM-DD'; el servidor rechaza a menores de 18.
   Future<void> register(
-          {required String email, required String password, required String fullName, required String birthDate, String? username}) =>
+          {required String email, required String password, required String fullName, required String birthDate, required String username}) =>
       _auth('/auth/register', {
         'email': email,
         'password': password,
         'fullName': fullName,
         'birthDate': birthDate,
-        'acceptTerms': true, // la pantalla solo habilita el envío con la casilla marcada
-        if (username != null && username.isNotEmpty) 'username': username,
+        'acceptTerms': true, // la pantalla solo habilita el envío con las dos casillas marcadas
+        'username': username,
       });
+
+  /// ¿Formato válido y libre? Para avisar mientras se escribe el usuario en el registro.
+  Future<bool> usernameAvailable(String username) async =>
+      (await request('GET', '/auth/username-available?username=${Uri.encodeQueryComponent(username)}', auth: false) as Map)['available'] == true;
 
   Future<void> verifyEmail(String code) async =>
       user.value = {...?user.value, ...await request('POST', '/auth/verify-email', body: {'code': code}) as Map<String, dynamic>};
@@ -199,7 +203,6 @@ class ApiClient {
   static String _message(int status, Object? data, String path) {
     final raw = data is Map ? data['message'] : null;
     final msg = raw is List ? raw.join('\n') : raw?.toString();
-    if (status == 409 && path == '/auth/register') return 'Email o usuario ya existe';
     if (status == 401) {
       if (data is Map && data['code'] == 'ACCOUNT_SUSPENDED') return msg!;
       if ((msg ?? '').contains('banned')) return 'Tu cuenta está suspendida';

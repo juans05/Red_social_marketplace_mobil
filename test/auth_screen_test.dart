@@ -9,15 +9,30 @@ void main() {
 
   FilledButton submitButton(WidgetTester t) => t.widget<FilledButton>(find.byType(FilledButton));
 
-  testWidgets('registration stays disabled until the terms box is ticked (RF-001)', (t) async {
+  testWidgets('registration stays disabled until both terms and privacy are ticked (RF-001)', (t) async {
     await pumpAuth(t);
     await t.tap(find.text('¿No tienes cuenta? Regístrate'));
     await t.pump();
     expect(submitButton(t).onPressed, isNull);
 
-    await t.tap(find.byType(Checkbox));
+    await t.ensureVisible(find.byType(Checkbox).first);
+    await t.tap(find.byType(Checkbox).first);
+    await t.pump();
+    expect(submitButton(t).onPressed, isNull, reason: 'falta la privacidad');
+
+    await t.ensureVisible(find.byType(Checkbox).last);
+    await t.tap(find.byType(Checkbox).last);
     await t.pump();
     expect(submitButton(t).onPressed, isNotNull);
+  });
+
+  test('password rule matches the backend', () {
+    expect(passwordProblem('Corta1'), 'Mínimo 8 caracteres');
+    expect(passwordProblem('sinmayus1'), 'Falta una mayúscula');
+    expect(passwordProblem('SINMINUS1'), 'Falta una minúscula');
+    expect(passwordProblem('SoloLetras'), 'Falta un número o un símbolo');
+    expect(passwordProblem('Secreta123'), isNull);
+    expect(passwordProblem('Secreta!!'), isNull);
   });
 
   testWidgets('login links to password recovery carrying the typed email', (t) async {

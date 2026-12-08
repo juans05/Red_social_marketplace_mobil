@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'api.dart';
 import 'push.dart';
 import 'social.dart';
@@ -77,6 +78,10 @@ class MainApp extends StatelessWidget {
         title: 'Tapza',
         navigatorKey: navigatorKey,
         theme: buildTheme(Brightness.light),
+        // Calendario, menús de copiar/pegar y demás textos del sistema en español.
+        locale: const Locale('es'),
+        supportedLocales: const [Locale('es')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
         // Enlace tapza://open/u/<usuario> (QR o enlace compartido): abre ese perfil.
         onGenerateRoute: (s) => s.name != null && s.name!.startsWith('/u/') && s.name!.length > 3
             ? MaterialPageRoute(builder: (_) => ProfileScreen(username: Uri.decodeComponent(s.name!.substring(3))))
@@ -137,7 +142,25 @@ class AuthScreen extends StatefulWidget {
   State<AuthScreen> createState() => _AuthScreenState();
 }
 
+const _months = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+final _usernameRe = RegExp(r'^[a-zA-Z0-9_.]{3,30}$'); // igual que el backend
+final _emailRe = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]{2,}$');
+
+/// Mismas reglas que el backend (StrongPassword); null si cumple.
+String? passwordProblem(String p) => p.length < 8
+    ? 'Mínimo 8 caracteres'
+    : p.length > 50
+        ? 'Máximo 50 caracteres'
+        : !p.contains(RegExp('[A-Z]'))
+            ? 'Falta una mayúscula'
+            : !p.contains(RegExp('[a-z]'))
+                ? 'Falta una minúscula'
+                : !p.contains(RegExp(r'[\d\W]') /* el backend no cuenta "_" como símbolo */)
+                    ? 'Falta un número o un símbolo'
+                    : null;
+
 class _AuthScreenState extends State<AuthScreen> with Busy {
+  final _form = GlobalKey<FormState>();
   final _email = TextEditingController();
   final _pass = TextEditingController();
   final _name = TextEditingController();
@@ -145,15 +168,65 @@ class _AuthScreenState extends State<AuthScreen> with Busy {
   final _otp = TextEditingController();
   final _birth = TextEditingController();
   late bool _register = widget.register;
-  bool _terms = false, _needOtp = false;
+  bool _terms = false, _privacy = false, _needOtp = false;
+  DateTime? _birthDate;
+  bool? _userFree; // null = sin consultar todavía
+  Timer? _userCheck;
 
-  Future<void> _submit() => run(() async {
+  @override
+  void dispose() {
+    _userCheck?.cancel();
+    for (final c in [_email, _pass, _name, _username, _otp, _birth]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  /// Consulta al servidor si el usuario está libre, medio segundo después de dejar de escribir.
+  void _onUsername(String v) {
+    _userCheck?.cancel();
+    setState(() => _userFree = null);
+    final u = v.trim();
+    if (!_usernameRe.hasMatch(u)) return;
+    _userCheck = Timer(const Duration(milliseconds: 500), () async {
+      try {
+        final free = await api.usernameAvailable(u);
+        if (mounted && _username.text.trim() == u) {
+          setState(() => _userFree = free);
+          _form.currentState?.validate();
+        }
+      } catch (_) {} // sin red: el servidor lo vuelve a revisar al crear la cuenta
+    });
+  }
+
+  Future<void> _pickBirth() async {
+    final now = DateTime.now(), adult = DateTime(now.year - 18, now.month, now.day);
+    final d = await showDatePicker(
+      context: context,
+      initialDate: _birthDate ?? DateTime(now.year - 25, 1, 1),
+      firstDate: DateTime(1900),
+      lastDate: adult, // solo mayores de 18
+      initialDatePickerMode: DatePickerMode.year,
+      helpText: 'Fecha de nacimiento',
+    );
+    if (d == null) return;
+    setState(() {
+      _birthDate = d;
+      _birth.text = '${d.day} de ${_months[d.month - 1]} de ${d.year}';
+    });
+  }
+
+  Future<void> _submit() async {
+    if (!_form.currentState!.validate()) return;
+    await run(() async {
         final email = _email.text.trim();
         if (_register) {
-          final u = _username.text.trim(), birth = isoDate(_birth.text);
-          if (birth == null) throw ApiException(0, 'Escribe tu fecha de nacimiento como DD/MM/AAAA');
           await api.register(
-              email: email, password: _pass.text, fullName: _name.text.trim(), birthDate: birth, username: u.isEmpty ? null : u);
+              email: email,
+              password: _pass.text,
+              fullName: _name.text.trim(),
+              birthDate: _birthDate!.toIso8601String().substring(0, 10),
+              username: _username.text.trim());
           unawaited(api.confirmAdult());
         } else {
           try {
@@ -168,6 +241,24 @@ class _AuthScreenState extends State<AuthScreen> with Busy {
         final nav = Navigator.of(context);
         api.user.value?['emailVerifiedAt'] == null ? nav.pushReplacement(MaterialPageRoute(builder: (_) => VerifyEmailScreen(email: email, pop: true))) : nav.pop();
       });
+  }
+
+  /// Casilla "Acepto …" con el documento como enlace a su página web.
+  Widget _accept(String prefix, String doc, String page, bool value, void Function(bool) set) => Row(children: [
+        Checkbox(value: value, semanticLabel: 'Acepto $doc', onChanged: (v) => setState(() => set(v ?? false))),
+        Expanded(
+          child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
+            GestureDetector(onTap: () => setState(() => set(!value)), child: Text(prefix)),
+            InkWell(
+              onTap: () => openLegal(context, page),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                child: Text(doc, style: const TextStyle(fontWeight: FontWeight.w700, decoration: TextDecoration.underline)),
+              ),
+            ),
+          ]),
+        ),
+      ]);
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -176,6 +267,9 @@ class _AuthScreenState extends State<AuthScreen> with Busy {
           child: SingleChildScrollView(
             padding: const EdgeInsets.all(24),
             child: AutofillGroup(
+              child: Form(
+              key: _form,
+              autovalidateMode: AutovalidateMode.onUserInteraction,
               child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 const Center(child: TapzaMark(size: 72)),
                 const SizedBox(height: 8),
@@ -183,32 +277,59 @@ class _AuthScreenState extends State<AuthScreen> with Busy {
                 const Text('Videos, comunidades y compras en vivo', textAlign: TextAlign.center, style: TextStyle(color: muted)),
                 const SizedBox(height: 24),
                 if (_register) ...[
-                  TextField(controller: _name, decoration: const InputDecoration(labelText: 'Nombre completo')),
+                  TextFormField(
+                      controller: _name,
+                      textCapitalization: TextCapitalization.words,
+                      autofillHints: const [AutofillHints.name],
+                      decoration: const InputDecoration(labelText: 'Nombre completo'),
+                      validator: (v) => (v ?? '').trim().length < 2 ? 'Escribe tu nombre' : null),
                   const SizedBox(height: 12),
-                  TextField(controller: _username, decoration: const InputDecoration(labelText: 'Usuario (opcional)')),
+                  TextFormField(
+                      controller: _username,
+                      autocorrect: false,
+                      autofillHints: const [AutofillHints.newUsername],
+                      onChanged: _onUsername,
+                      decoration: InputDecoration(
+                        labelText: 'Usuario',
+                        prefixText: '@',
+                        helperText: _userFree == true ? 'Disponible' : 'Letras, números, punto o guion bajo',
+                        suffixIcon: _userFree == true ? const Icon(Icons.check_circle_rounded, color: green) : null,
+                      ),
+                      validator: (v) => !_usernameRe.hasMatch((v ?? '').trim())
+                          ? 'Entre 3 y 30 letras, números, punto o guion bajo'
+                          : _userFree == false
+                              ? 'Ese usuario ya está en uso. Prueba con otro.'
+                              : null),
                   const SizedBox(height: 12),
-                  TextField(
+                  TextFormField(
                       controller: _birth,
-                      keyboardType: TextInputType.datetime,
-                      autofillHints: const [AutofillHints.birthday],
+                      readOnly: true,
+                      onTap: _pickBirth,
                       decoration: const InputDecoration(
-                          labelText: 'Fecha de nacimiento', hintText: 'DD/MM/AAAA', helperText: 'Tapza es solo para mayores de 18')),
+                          labelText: 'Fecha de nacimiento',
+                          suffixIcon: Icon(Icons.calendar_month_rounded),
+                          helperText: 'Tapza es solo para mayores de 18'),
+                      validator: (_) => _birthDate == null ? 'Elige tu fecha de nacimiento' : null),
                   const SizedBox(height: 12),
                 ],
-                TextField(
+                TextFormField(
                     controller: _email,
                     keyboardType: TextInputType.emailAddress,
+                    autocorrect: false,
                     autofillHints: const [AutofillHints.email],
-                    decoration: const InputDecoration(labelText: 'Correo')),
+                    decoration: const InputDecoration(labelText: 'Correo'),
+                    validator: (v) => _emailRe.hasMatch((v ?? '').trim()) ? null : 'Escribe un correo válido'),
                 const SizedBox(height: 12),
-                TextField(
+                TextFormField(
                     controller: _pass,
                     obscureText: true,
                     autofillHints: [_register ? AutofillHints.newPassword : AutofillHints.password],
                     decoration: InputDecoration(
                         labelText: 'Contraseña',
-                        helperText: _register ? 'Mínimo 8, con mayúscula, minúscula y número o símbolo' : null),
-                    onSubmitted: (_) => _submit()),
+                        helperText: _register ? 'Mínimo 8, con mayúscula, minúscula y número o símbolo' : null,
+                        helperMaxLines: 2),
+                    validator: (v) => _register ? passwordProblem(v ?? '') : (v ?? '').isEmpty ? 'Escribe tu contraseña' : null,
+                    onFieldSubmitted: (_) => _submit()),
                 if (_needOtp && !_register) ...[
                   const SizedBox(height: 12),
                   TextField(
@@ -219,22 +340,14 @@ class _AuthScreenState extends State<AuthScreen> with Busy {
                       autofillHints: const [AutofillHints.oneTimeCode],
                       decoration: _codeField.copyWith(labelText: 'Código de tu app autenticadora')),
                 ],
-                if (_register)
-                  CheckboxListTile(
-                    value: _terms,
-                    onChanged: (v) => setState(() => _terms = v ?? false),
-                    contentPadding: EdgeInsets.zero,
-                    controlAffinity: ListTileControlAffinity.leading,
-                    title: const Text('Acepto los Términos y la Política de privacidad'),
-                  ),
-                if (_register)
-                  Wrap(spacing: 4, children: [
-                    TextButton(onPressed: () => openLegal(context, 'terminos'), child: const Text('Leer Términos')),
-                    TextButton(onPressed: () => openLegal(context, 'privacidad'), child: const Text('Leer Privacidad')),
-                  ]),
+                if (_register) ...[
+                  const SizedBox(height: 8),
+                  _accept('Acepto los ', 'Términos y condiciones', 'terminos', _terms, (v) => _terms = v),
+                  _accept('Acepto la ', 'Política de privacidad', 'privacidad', _privacy, (v) => _privacy = v),
+                ],
                 errorLine(context),
                 const SizedBox(height: 24),
-                submit(_register ? 'Crear cuenta' : 'Ingresar', _register && !_terms ? null : _submit),
+                submit(_register ? 'Crear cuenta' : 'Ingresar', _register && !(_terms && _privacy) ? null : _submit),
                 if (!_register)
                   TextButton(
                       onPressed: loading
@@ -252,6 +365,7 @@ class _AuthScreenState extends State<AuthScreen> with Busy {
                             }),
                     child: Text(_register ? '¿Ya tienes cuenta? Ingresa' : '¿No tienes cuenta? Regístrate')),
               ]),
+              ),
             ),
           ),
         ),
@@ -294,12 +408,6 @@ class _AgeGateScreenState extends State<AgeGateScreen> {
           ),
         ),
       );
-}
-
-/// 'DD/MM/AAAA' → 'AAAA-MM-DD' (null si no tiene ese formato; el servidor valida la fecha y la edad).
-String? isoDate(String s) {
-  final m = RegExp(r'^(\d{1,2})/(\d{1,2})/(\d{4})$').firstMatch(s.trim());
-  return m == null ? null : '${m[3]}-${m[2]!.padLeft(2, '0')}-${m[1]!.padLeft(2, '0')}';
 }
 
 class VerifyEmailScreen extends StatefulWidget {

@@ -12,6 +12,8 @@ dependencies:
   firebase_messaging: ^17.0.1
   flutter:
     sdk: flutter
+  flutter_localizations:
+    sdk: flutter
   flutter_secure_storage: ^11.2.0
   google_fonts: ^8.2.1
   http: ^1.6.0
