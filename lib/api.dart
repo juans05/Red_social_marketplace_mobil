@@ -87,15 +87,22 @@ class ApiClient {
 
   /// Sube un archivo directo a Cloudinary con una firma del backend; devuelve el public_id.
   /// El backend vuelve a validar formato, tamaño y duración al recibir ese public_id.
-  Future<String> uploadMedia(String purpose, String path) async {
+  /// [onProgress] recibe de 0 a 1 según lo enviado.
+  Future<String> uploadMedia(String purpose, String path, {void Function(double)? onProgress}) async {
     final sig = await request('POST', '/media/signature', body: {'purpose': purpose}) as Map<String, dynamic>;
-    final maxBytes = sig['maxBytes'] as int;
-    if (await File(path).length() > maxBytes) {
+    final maxBytes = sig['maxBytes'] as int, file = File(path), total = await file.length();
+    if (total > maxBytes) {
       throw ApiException(413, 'El archivo supera ${maxBytes ~/ (1024 * 1024)} MB');
     }
+    var sent = 0;
+    final stream = file.openRead().map((chunk) {
+      sent += chunk.length;
+      onProgress?.call(sent / total);
+      return chunk;
+    });
     final req = http.MultipartRequest('POST', Uri.parse(sig['uploadUrl'] as String))
       ..fields.addAll((sig['fields'] as Map).map((k, v) => MapEntry('$k', '$v')))
-      ..files.add(await http.MultipartFile.fromPath('file', path));
+      ..files.add(http.MultipartFile('file', stream, total, filename: file.uri.pathSegments.last));
     final res = await _http.send(req).then(http.Response.fromStream).timeout(const Duration(minutes: 10));
     final data = jsonDecode(res.body) as Map<String, dynamic>;
     if (res.statusCode >= 400) {
@@ -109,15 +116,18 @@ class ApiClient {
     user.value = {...?user.value, ...await request('PUT', '/users/me/avatar', body: {'publicId': publicId}) as Map<String, dynamic>};
   }
 
-  Future<Map<String, dynamic>> publishVideo(String videoPath, {String? coverPath, String? caption}) async {
-    final ids = await Future.wait([uploadMedia('video', videoPath), if (coverPath != null) uploadMedia('cover', coverPath)]);
-    return await request('POST', '/videos', body: {
-      'publicId': ids[0],
-      'rightsConfirmed': true, // solo se llama tras marcar la declaración en el diálogo
-      if (ids.length > 1) 'coverPublicId': ids[1],
-      if (caption != null && caption.isNotEmpty) 'caption': caption,
-    }) as Map<String, dynamic>;
-  }
+  /// Publica un short ya subido. [visibility]: PUBLIC, FOLLOWERS o CLOSE_FRIENDS.
+  Future<Map<String, dynamic>> createVideo(String publicId,
+          {String? caption, String visibility = 'PUBLIC', bool commentsOff = false, bool hideLikes = false, bool hideShares = false}) async =>
+      await request('POST', '/videos', body: {
+        'publicId': publicId,
+        'rightsConfirmed': true, // solo se llama tras marcar la declaración
+        if (caption != null && caption.isNotEmpty) 'caption': caption,
+        'visibility': visibility,
+        'commentsOff': commentsOff,
+        'hideLikes': hideLikes,
+        'hideShares': hideShares,
+      }) as Map<String, dynamic>;
 
   /// Elimina la cuenta en el servidor (anonimiza y cierra sesiones) y borra la sesión local.
   Future<void> deleteAccount(String password) async {

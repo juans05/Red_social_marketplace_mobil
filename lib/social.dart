@@ -613,7 +613,10 @@ Future<void> showCreateSheet(BuildContext context) {
         Text('Crear', style: display(20)),
         const SizedBox(height: 10),
         const Divider(),
-        _CreateRow(icon: Icons.slow_motion_video_rounded, label: 'Short', onTap: () => go(const CreateScreen(mode: CreateMode.video), full: true)),
+        _CreateRow(icon: Icons.slow_motion_video_rounded, label: 'Short', onTap: () {
+          Navigator.pop(context);
+          publishVideoFlow(context); // directo a la galería
+        }),
         _CreateRow(icon: Icons.sensors_rounded, label: 'LIVE', onTap: () => go(const CreateScreen(), full: true)),
         if (seller) _CreateRow(icon: Icons.storefront_rounded, label: 'LIVE de venta', onTap: () => go(const CreateScreen(commerce: true), full: true)),
         _CreateRow(icon: Icons.forum_outlined, label: 'Publicación en comunidad', onTap: () => go(const CommunitiesScreen(pickToPost: true))),
@@ -657,10 +660,11 @@ class _CreateRow extends StatelessWidget {
 const maxShortSeconds = 300;
 
 /// Cómo comprimir un short antes de subirlo (null = se sube tal cual).
-/// Un video del celular en 1080p pesa ~60-130 MB por minuto: se baja a 720p (~20 MB/min)
-/// y, si pasa de 3 min, a 540p (~12 MB/min) para no superar los 100 MB.
+/// Achicar en el celular es lo más lento, así que solo se hace si no entra en el límite de 100 MB
+/// (con margen): un video corto se sube tal cual. Si hace falta, se baja a 720p (~20 MB/min)
+/// y, si pasa de 3 min, a 540p (~12 MB/min).
 VideoQuality? shortQuality(double seconds, int bytes) {
-  if (bytes <= 25 * 1024 * 1024) return null; // ya es liviano
+  if (bytes <= 90 * 1024 * 1024) return null; // entra sin achicar
   return seconds > 180 ? VideoQuality.Res960x540Quality : VideoQuality.Res1280x720Quality;
 }
 
@@ -671,7 +675,7 @@ Future<void> publishVideoFlow(BuildContext context) async {
   await publishPickedVideo(context, video);
 }
 
-/// Describir, declarar derechos y publicar un video ya elegido.
+/// Revisa el video elegido y abre la pantalla de nuevo short (la subida empieza ahí mismo).
 Future<void> publishPickedVideo(BuildContext context, XFile video) async {
   final messenger = ScaffoldMessenger.of(context);
   final MediaInfo info;
@@ -687,25 +691,238 @@ Future<void> publishPickedVideo(BuildContext context, XFile video) async {
     return;
   }
   if (!context.mounted) return;
-  final caption = await showDialog<String>(context: context, builder: (_) => const CaptionDialog());
-  if (caption == null) return;
-  messenger.showSnackBar(const SnackBar(content: Text('Preparando y subiendo tu short… puede tardar unos minutos'), duration: Duration(seconds: 4)));
-  try {
-    var path = video.path;
-    final quality = shortQuality(seconds, info.filesize ?? await File(path).length());
-    if (quality != null) {
-      final small = await VideoCompress.compressVideo(path, quality: quality, includeAudio: true);
-      if (small?.path == null) throw ApiException(0, 'No pudimos preparar el video. Prueba con otro.');
-      path = small!.path!;
-    }
-    final v = await api.publishVideo(path, caption: caption);
-    messenger.showSnackBar(SnackBar(
-        content: Text(v['status'] == 'READY' ? '¡Short publicado! Ya está en tu perfil' : 'Short enviado. Por el texto lo revisaremos antes de publicarlo y te avisaremos')));
-  } catch (e) {
-    messenger.showSnackBar(SnackBar(content: Text(errorText(e))));
-  } finally {
-    VideoCompress.deleteAllCache().catchError((_) => null); // borra la copia comprimida
+  final message = await Navigator.of(context).push<String>(MaterialPageRoute(
+      fullscreenDialog: true, builder: (_) => NewShortScreen(path: video.path, seconds: seconds, bytes: info.filesize)));
+  if (message != null) messenger.showSnackBar(SnackBar(content: Text(message)));
+}
+
+/// Nuevo short: vista previa, pie de video, quién lo ve y más opciones. El video se prepara y sube
+/// apenas se abre la pantalla, mientras la persona escribe; "Publicar" solo espera lo que falte.
+class NewShortScreen extends StatefulWidget {
+  const NewShortScreen({super.key, required this.path, required this.seconds, this.bytes});
+  final String path;
+  final double seconds;
+  final int? bytes;
+  @override
+  State<NewShortScreen> createState() => _NewShortScreenState();
+}
+
+class _NewShortScreenState extends State<NewShortScreen> {
+  final _caption = TextEditingController();
+  late final _preview = VideoPlayerController.file(File(widget.path));
+  final _status = ValueNotifier<(String, double?)>(('Preparando video…', null)); // texto y avance de 0 a 1
+  late Future<String> _upload; // public_id en Cloudinary
+  bool _uploadFailed = false;
+  String _audience = 'PUBLIC';
+  bool _commentsOff = false, _hideLikes = false, _hideShares = false, _rights = false, _publishing = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _preview.initialize().then((_) {
+      if (!mounted) return;
+      _preview
+        ..setLooping(true)
+        ..setVolume(0)
+        ..play();
+      setState(() {});
+    }).catchError((_) {});
+    _begin();
   }
+
+  @override
+  void dispose() {
+    _preview.dispose();
+    _caption.dispose();
+    _status.dispose();
+    super.dispose();
+  }
+
+  void _show(String text, double? progress) {
+    if (mounted) _status.value = (text, progress);
+  }
+
+  // ponytail: si la persona cierra la pantalla, la subida termina igual y el archivo queda sin usar
+  // en Cloudinary; borrarlo con un barrido de subidas huérfanas si llega a pesar.
+  void _begin() {
+    _uploadFailed = false;
+    _upload = _prepareAndUpload();
+    _upload.catchError((Object e) {
+      _uploadFailed = true;
+      _show('No se pudo subir: ${errorText(e)}', null);
+      return '';
+    });
+  }
+
+  Future<String> _prepareAndUpload() async {
+    var path = widget.path;
+    try {
+      final quality = shortQuality(widget.seconds, widget.bytes ?? await File(path).length());
+      if (quality != null) {
+        final sub = VideoCompress.compressProgress$.subscribe((p) => _show('Preparando video… ${p.round()}%', p / 100));
+        try {
+          final small = await VideoCompress.compressVideo(path, quality: quality, includeAudio: true);
+          if (small?.path == null) throw ApiException(0, 'No pudimos preparar el video. Prueba con otro.');
+          path = small!.path!;
+        } finally {
+          sub.unsubscribe();
+        }
+      }
+      _show('Subiendo… 0%', 0);
+      final id = await api.uploadMedia('video', path, onProgress: (p) => _show('Subiendo… ${(p * 100).round()}%', p));
+      _show('Video listo', 1);
+      return id;
+    } finally {
+      VideoCompress.deleteAllCache().catchError((_) => null); // borra la copia achicada
+    }
+  }
+
+  Future<void> _publish() async {
+    if (_uploadFailed) _begin(); // reintenta la subida
+    setState(() {
+      _publishing = true;
+      _error = null;
+    });
+    try {
+      final id = await _upload;
+      final v = await api.createVideo(id,
+          caption: _caption.text.trim(), visibility: _audience, commentsOff: _commentsOff, hideLikes: _hideLikes, hideShares: _hideShares);
+      if (!mounted) return;
+      Navigator.pop(context, v['status'] == 'READY' ? '¡Short publicado! Ya está en tu perfil' : 'Short enviado. Por el texto lo revisaremos antes de publicarlo y te avisaremos');
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _publishing = false;
+          _error = errorText(e);
+        });
+      }
+    }
+  }
+
+  Widget _audienceTile(String value, IconData icon, String title, String subtitle) {
+    final on = _audience == value;
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      leading: Icon(icon, color: on ? fucsiaDark : muted),
+      title: Text(title, style: TextStyle(fontWeight: on ? FontWeight.w700 : FontWeight.w500)),
+      subtitle: Text(subtitle, style: const TextStyle(color: muted, fontSize: 13)),
+      trailing: Icon(on ? Icons.radio_button_checked_rounded : Icons.radio_button_off_rounded, color: on ? fucsiaDark : muted),
+      selected: on,
+      onTap: () => setState(() => _audience = value),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(
+          leading: IconButton(tooltip: 'Cerrar', icon: const Icon(Icons.close_rounded), onPressed: () => Navigator.pop(context)),
+          title: const Text('Nuevo short'),
+        ),
+        body: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(12),
+              child: SizedBox(
+                width: 110,
+                height: 196,
+                child: ColoredBox(
+                  color: Colors.black,
+                  child: _preview.value.isInitialized
+                      ? FittedBox(
+                          fit: BoxFit.cover,
+                          clipBehavior: Clip.hardEdge,
+                          child: SizedBox(width: _preview.value.size.width, height: _preview.value.size.height, child: VideoPlayer(_preview)))
+                      : const Center(child: CircularProgressIndicator(color: Colors.white)),
+                ),
+              ),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: TextField(
+                controller: _caption,
+                maxLength: 500,
+                maxLines: 7,
+                minLines: 7,
+                textCapitalization: TextCapitalization.sentences,
+                decoration: const InputDecoration(hintText: 'Escribe un pie de video…', border: InputBorder.none, filled: false),
+              ),
+            ),
+          ]),
+          const SizedBox(height: 12),
+          ValueListenableBuilder(
+            valueListenable: _status,
+            builder: (_, s, _) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              LinearProgressIndicator(value: s.$2, minHeight: 4, borderRadius: BorderRadius.circular(4), color: fucsia, backgroundColor: line),
+              const SizedBox(height: 6),
+              Text(s.$1, style: const TextStyle(color: muted, fontSize: 13)),
+            ]),
+          ),
+          const Divider(height: 32),
+          Text('¿Quién puede verlo?', style: display(17)),
+          _audienceTile('PUBLIC', Icons.public_rounded, 'Público', 'Cualquier persona en Tapza'),
+          _audienceTile('FOLLOWERS', Icons.people_alt_rounded, 'Seguidores', 'Solo quienes te siguen'),
+          _audienceTile('CLOSE_FRIENDS', Icons.star_rounded, 'Súper amigos', 'Solo tu lista de mejores amigos'),
+          const Divider(height: 24),
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            title: Text('Más opciones', style: display(17)),
+            children: [
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Desactivar comentarios'),
+                value: _commentsOff,
+                onChanged: (v) => setState(() => _commentsOff = v),
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Ocultar me gusta'),
+                subtitle: const Text('Solo tú verás cuántos tiene'),
+                value: _hideLikes,
+                onChanged: (v) => setState(() => _hideLikes = v),
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Ocultar veces compartido'),
+                subtitle: const Text('Solo tú verás cuántas veces se compartió'),
+                value: _hideShares,
+                onChanged: (v) => setState(() => _hideShares = v),
+              ),
+            ],
+          ),
+          const Divider(height: 24),
+          // El backend exige esta declaración (rightsConfirmed); se marca de forma consciente, nunca por defecto.
+          CheckboxListTile(
+            value: _rights,
+            onChanged: (v) => setState(() => _rights = v ?? false),
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+            title: const Text('El video, la música y las imágenes son míos o tengo permiso para usarlos, y cumple los términos y las normas de comunidad'),
+          ),
+          const Text('Se publica al instante y podemos revisarlo después. Subir contenido ajeno puede retirar el video y suspender tu cuenta.',
+              style: TextStyle(color: muted, fontSize: 12)),
+          if (_error != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+            ),
+        ]),
+        bottomNavigationBar: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+            child: FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: fucsia, foregroundColor: ink),
+              onPressed: !_rights || _publishing ? null : _publish,
+              child: _publishing
+                  ? ValueListenableBuilder(
+                      valueListenable: _status,
+                      builder: (_, s, _) => Text(s.$2 == 1 ? 'Publicando…' : s.$1),
+                    )
+                  : const Text('Publicar'),
+            ),
+          ),
+        ),
+      );
 }
 
 /// Shorts uno tras otro (deslizar hacia arriba) a partir de una lista ya cargada: vitrina, perfil o Explorar.
@@ -750,8 +967,9 @@ class VideoPage extends StatefulWidget {
 class _VideoPageState extends State<VideoPage> {
   VideoPlayerController? _c;
   late bool _liked = widget.video['likedByMe'] == true;
-  late int _likes = (widget.video['likeCount'] as int?) ?? 0;
+  late int? _likes = widget.video['likeCount'] as int?; // null = el autor lo ocultó
   late int _comments = (widget.video['commentCount'] as int?) ?? 0;
+  late int? _shares = widget.video['shareCount'] as int?; // null = el autor lo ocultó
   bool _viewSent = false;
 
   @override
@@ -802,18 +1020,19 @@ class _VideoPageState extends State<VideoPage> {
 
   Future<void> _toggleLike() async {
     final on = !_liked;
+    final before = _likes;
     setState(() {
       _liked = on;
-      _likes += on ? 1 : -1;
+      if (before != null) _likes = before + (on ? 1 : -1);
     });
     try {
       final r = await api.request(on ? 'POST' : 'DELETE', '/videos/${widget.video['id']}/like') as Json;
-      if (mounted) setState(() => _likes = r['likeCount'] as int);
+      if (mounted) setState(() => _likes = r['likeCount'] as int?);
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _liked = !on;
-        _likes += on ? -1 : 1;
+        _likes = before;
       });
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorText(e))));
     }
@@ -826,6 +1045,15 @@ class _VideoPageState extends State<VideoPage> {
       builder: (_) => CommentsSheet(videoId: widget.video['id'] as String, ownerId: (widget.video['owner'] as Json)['id'] as String),
     );
     if (n != null && mounted) setState(() => _comments = n);
+  }
+
+  Future<void> _share() async {
+    final owner = widget.video['owner'] as Json;
+    await SharePlus.instance.share(ShareParams(text: 'Mira este short de @${owner['username']} en Tapza: ${profileLink('${owner['username']}')}'));
+    try {
+      final r = await api.request('POST', '/videos/${widget.video['id']}/share', auth: api.user.value != null) as Json;
+      if (mounted) setState(() => _shares = r['shareCount'] as int?);
+    } catch (_) {} // el conteo no debe estorbar al compartir
   }
 
   void _more() => showModalBottomSheet<void>(
@@ -931,9 +1159,10 @@ class _VideoPageState extends State<VideoPage> {
           ],
           const SizedBox(height: 12),
           Wrap(spacing: 8, children: [
-            pill(_liked ? Icons.favorite_rounded : Icons.favorite_border_rounded, compact(_likes), () => withAccount(context, 'para dar me gusta', _toggleLike),
-                color: _liked ? fucsiaDark : ink, tooltip: _liked ? 'Quitar me gusta, $_likes' : 'Me gusta, $_likes'),
-            pill(Icons.mode_comment_outlined, compact(_comments), _openComments, tooltip: 'Comentarios, $_comments'),
+            pill(_liked ? Icons.favorite_rounded : Icons.favorite_border_rounded, _likes == null ? '' : compact(_likes), () => withAccount(context, 'para dar me gusta', _toggleLike),
+                color: _liked ? fucsiaDark : ink, tooltip: '${_liked ? 'Quitar me gusta' : 'Me gusta'}${_likes == null ? '' : ', $_likes'}'),
+            if (v['commentsOff'] != true) pill(Icons.mode_comment_outlined, compact(_comments), _openComments, tooltip: 'Comentarios, $_comments'),
+            pill(Icons.share_outlined, _shares == null ? '' : compact(_shares), _share, tooltip: 'Compartir${_shares == null ? '' : ', $_shares veces'}'),
             pill(Icons.more_horiz_rounded, '', _more, tooltip: 'Más opciones'),
           ]),
         ]),
@@ -1985,47 +2214,6 @@ class StatusChip extends StatelessWidget {
     final (label, bg, fg) = videoStatus[status] ?? (status, Colors.grey, Colors.white);
     return Chip(label: Text(label, style: TextStyle(color: fg, fontSize: 12)), backgroundColor: bg, visualDensity: VisualDensity.compact);
   }
-}
-
-class CaptionDialog extends StatefulWidget {
-  const CaptionDialog({super.key});
-  @override
-  State<CaptionDialog> createState() => _CaptionDialogState();
-}
-
-class _CaptionDialogState extends State<CaptionDialog> {
-  final _caption = TextEditingController();
-  bool _rights = false;
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-        title: const Text('Descripción'),
-        content: SingleChildScrollView(
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            TextField(
-                controller: _caption,
-                maxLength: 500,
-                maxLines: 3,
-                decoration: const InputDecoration(hintText: 'Cuenta de qué trata (opcional)')),
-            // El backend exige esta declaración (rightsConfirmed); se marca de forma consciente, nunca por defecto.
-            CheckboxListTile(
-              value: _rights,
-              onChanged: (v) => setState(() => _rights = v ?? false),
-              contentPadding: EdgeInsets.zero,
-              controlAffinity: ListTileControlAffinity.leading,
-              title: const Text('El video, la música y las imágenes son míos o tengo permiso para usarlos, '
-                  'y cumple los términos y las normas de comunidad'),
-            ),
-            const Text('Todo video pasa por revisión. Subir contenido ajeno puede retirar el video y suspender tu cuenta.',
-                style: TextStyle(fontSize: 12)),
-          ]),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancelar')),
-          TextButton(
-              onPressed: _rights ? () => Navigator.pop(context, _caption.text.trim()) : null, child: const Text('Enviar a revisión')),
-        ],
-      );
 }
 
 class NotificationsScreen extends StatefulWidget {
