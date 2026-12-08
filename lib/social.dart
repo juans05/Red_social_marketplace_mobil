@@ -288,30 +288,18 @@ class _HomeScreenState extends State<HomeScreen> {
               child: Padding(padding: const EdgeInsets.fromLTRB(16, 12, 16, 8), child: Text('En vivo ahora', style: display(18))),
             ),
             SliverToBoxAdapter(
-              child: SizedBox(
-                height: 156,
-                child: _lives.isEmpty
-                    ? Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
-                        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                          const _GoLiveTile(),
-                          const SizedBox(width: 14),
-                          const Expanded(
-                            child: Padding(
-                              padding: EdgeInsets.only(top: 40),
-                              child: Text('Nadie está en vivo ahora.\n¡Empieza tú y muestra lo tuyo!', style: TextStyle(color: muted, height: 1.4)),
-                            ),
-                          ),
-                        ]),
-                      )
-                    : ListView.separated(
+              child: _lives.isEmpty
+                  ? const _GoLiveTile()
+                  : SizedBox(
+                      height: 156,
+                      child: ListView.separated(
                         scrollDirection: Axis.horizontal,
                         padding: const EdgeInsets.symmetric(horizontal: 16),
                         itemCount: _lives.length,
                         separatorBuilder: (_, _) => const SizedBox(width: 10),
                         itemBuilder: (_, i) => _LiveTile(live: _lives[i]),
                       ),
-              ),
+                    ),
             ),
             SliverToBoxAdapter(
               child: Padding(
@@ -357,61 +345,76 @@ class _Welcome extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Container(
         margin: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.fromLTRB(14, 6, 4, 6),
         decoration: BoxDecoration(borderRadius: card, border: Border.all(color: line)),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Text('Compra en vivo a tiendas de todo el Perú', style: display(17)),
-          const SizedBox(height: 4),
-          const Text('Mira sin cuenta. Créala cuando quieras seguir, comentar o separar.', style: TextStyle(color: muted, fontSize: 13, height: 1.35)),
-          const SizedBox(height: 12),
-          Row(children: [
-            Expanded(
-              child: FilledButton(
-                style: FilledButton.styleFrom(backgroundColor: fucsia, foregroundColor: ink),
-                onPressed: () => openAuth(context, register: true),
-                child: const Text('Crear cuenta'),
-              ),
-            ),
-            const SizedBox(width: 8),
-            OutlinedButton(onPressed: onClose, child: const Text('Cerrar')),
-          ]),
+        child: Row(children: [
+          const Expanded(
+            child: Text('Mira sin cuenta. Créala para seguir, comentar o separar.', style: TextStyle(color: muted, fontSize: 13, height: 1.3)),
+          ),
+          const SizedBox(width: 8),
+          FilledButton(
+            style: _compactButton.merge(FilledButton.styleFrom(backgroundColor: fucsia, foregroundColor: ink)),
+            onPressed: () => openAuth(context, register: true),
+            child: const Text('Crear cuenta'),
+          ),
+          IconButton(tooltip: 'Cerrar', onPressed: onClose, icon: const Icon(Icons.close_rounded, size: 20)),
         ]),
       );
 }
 
 const _liveTileWidth = 100.0, _liveTileHeight = 130.0;
 
-/// Sin nadie en vivo: invita a empezar un LIVE (pide cuenta si no hay sesión).
-class _GoLiveTile extends StatelessWidget {
+/// Sin nadie en vivo: una fila con un ícono que late e invita a empezar un LIVE (pide cuenta si no hay sesión).
+class _GoLiveTile extends StatefulWidget {
   const _GoLiveTile();
+  @override
+  State<_GoLiveTile> createState() => _GoLiveTileState();
+}
+
+class _GoLiveTileState extends State<_GoLiveTile> with SingleTickerProviderStateMixin {
+  late final _pulse = AnimationController(vsync: this, duration: const Duration(milliseconds: 900), lowerBound: 0.88, upperBound: 1);
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Respeta "reducir movimiento" del sistema.
+    MediaQuery.disableAnimationsOf(context) ? _pulse.value = 1 : _pulse.repeat(reverse: true);
+  }
+
+  @override
+  void dispose() {
+    _pulse.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) => Semantics(
         button: true,
-        label: 'Haz tu LIVE',
+        label: 'Nadie está en vivo. Haz tu LIVE',
         excludeSemantics: true,
         child: InkWell(
-          borderRadius: BorderRadius.circular(14),
           onTap: () => withAccount(
               context, 'para hacer un LIVE', () => Navigator.of(context).push(MaterialPageRoute(fullscreenDialog: true, builder: (_) => const CreateScreen()))),
-          child: SizedBox(
-            width: _liveTileWidth,
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Container(
-                height: _liveTileHeight,
-                decoration: BoxDecoration(color: const Color(0xFFFFF0F6), borderRadius: BorderRadius.circular(14), border: Border.all(color: fucsia, width: 1.5)),
-                child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                  Container(
-                    width: 48,
-                    height: 48,
-                    decoration: const BoxDecoration(color: fucsia, shape: BoxShape.circle),
-                    child: const Icon(Icons.sensors_rounded, color: ink, size: 28),
-                  ),
-                  const SizedBox(height: 8),
-                  const Text('+ LIVE', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 13, letterSpacing: 0.4)),
-                ]),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+            child: Row(children: [
+              ScaleTransition(
+                scale: _pulse,
+                child: Container(
+                  width: 40,
+                  height: 40,
+                  decoration: const BoxDecoration(color: fucsia, shape: BoxShape.circle),
+                  child: const Icon(Icons.sensors_rounded, color: ink, size: 22),
+                ),
               ),
-              const SizedBox(height: 6),
-              const Text('Haz tu LIVE', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+              const SizedBox(width: 12),
+              const Expanded(
+                child: Text.rich(TextSpan(children: [
+                  TextSpan(text: 'Nadie está en vivo. ', style: TextStyle(color: muted)),
+                  TextSpan(text: 'Haz tu LIVE', style: TextStyle(fontWeight: FontWeight.w700)),
+                ])),
+              ),
+              const Icon(Icons.chevron_right_rounded, color: muted),
             ]),
           ),
         ),
