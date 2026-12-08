@@ -709,6 +709,13 @@ class BagScreen extends StatelessWidget {
         child: Scaffold(
           appBar: AppBar(
             title: const Text('Bolsa'),
+            // Ley 32495: el enlace al Libro de Reclamaciones debe estar siempre visible donde se compra.
+            actions: [
+              IconButton(
+                  tooltip: 'Libro de Reclamaciones',
+                  icon: const Icon(Icons.menu_book_outlined),
+                  onPressed: () => launchUrl(legalUrl('reclamaciones'), mode: LaunchMode.externalApplication)),
+            ],
             bottom: TabBar(tabs: [
               Tab(child: ValueListenableBuilder(valueListenable: holdsCount, builder: (_, n, _) => Text(n > 0 ? 'Separados ($n)' : 'Separados'))),
               const Tab(text: 'Mis pedidos'),

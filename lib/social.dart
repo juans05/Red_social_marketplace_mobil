@@ -1721,6 +1721,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
         (Icons.stars_rounded, 'Amigos y súper amigos', 'Quienes se siguen mutuamente contigo', () => push(const FriendsScreen())),
         (Icons.block_rounded, 'Bloqueados y silenciados', null, () => push(const BlocksScreen())),
       ]),
+      ('Legal', [
+        (Icons.description_outlined, 'Términos y condiciones', null, () => openLegal(context, 'terminos')),
+        (Icons.lock_outline_rounded, 'Política de privacidad', null, () => openLegal(context, 'privacidad')),
+        (Icons.groups_outlined, 'Normas de la comunidad', null, () => openLegal(context, 'normas')),
+        (Icons.toll_outlined, 'Monedas y regalos', 'Reglas de compra, regalos y retiros', () => openLegal(context, 'monedas')),
+        (Icons.menu_book_outlined, 'Libro de Reclamaciones', 'Registra un reclamo o una queja', () => openLegal(context, 'reclamaciones')),
+      ]),
       ('Tus herramientas', [
         (Icons.storefront_outlined, hasRole(widget.user, ['SELLER']) ? 'Mi tienda' : 'Vender en Tapza', 'Productos, pedidos y pagos', () => push(const SellerScreen())),
         if (mod) (Icons.shield_outlined, 'Moderación', 'Videos, denuncias, tiendas y minutos', () => push(const ModerationScreen())),
@@ -1767,10 +1774,89 @@ class _SettingsScreenState extends State<SettingsScreen> {
             api.logout();
           },
         ),
+        ListTile(
+          leading: const Icon(Icons.delete_forever_outlined, color: muted),
+          title: const Text('Eliminar cuenta', style: TextStyle(color: muted)),
+          onTap: () => _deleteAccount(context),
+        ),
         const SizedBox(height: 24),
       ]),
     );
   }
+}
+
+/// Abre una página legal (términos, privacidad, normas, monedas) en el navegador.
+Future<void> openLegal(BuildContext context, String page) async {
+  if (!await launchUrl(legalUrl(page), mode: LaunchMode.externalApplication) && context.mounted) {
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No se pudo abrir la página')));
+  }
+}
+
+/// Google Play exige poder eliminar la cuenta desde la app. Se confirma con la contraseña.
+Future<void> _deleteAccount(BuildContext context) async {
+  final ok = await showDialog<bool>(context: context, builder: (_) => const _DeleteAccountDialog());
+  if (ok == true && context.mounted) {
+    Navigator.of(context).popUntil((r) => r.isFirst);
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Tu cuenta fue eliminada')));
+  }
+}
+
+class _DeleteAccountDialog extends StatefulWidget {
+  const _DeleteAccountDialog();
+  @override
+  State<_DeleteAccountDialog> createState() => _DeleteAccountDialogState();
+}
+
+class _DeleteAccountDialogState extends State<_DeleteAccountDialog> {
+  final _pass = TextEditingController();
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _pass.dispose();
+    super.dispose();
+  }
+
+  Future<void> _go() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await api.deleteAccount(_pass.text);
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      if (mounted) setState(() => _error = errorText(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: const Text('¿Eliminar tu cuenta?'),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('Se borra tu perfil, tus videos dejan de verse y se cierran tu tienda y tus comunidades. '
+              'Pierdes las monedas y puntos sin usar. No se puede deshacer.'),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _pass,
+            obscureText: true,
+            autofocus: true,
+            onChanged: (_) => setState(() {}),
+            decoration: InputDecoration(labelText: 'Tu contraseña', errorText: _error, errorMaxLines: 3),
+          ),
+        ]),
+        actions: [
+          TextButton(onPressed: _busy ? null : () => Navigator.pop(context, false), child: const Text('Cancelar')),
+          TextButton(
+            onPressed: _busy || _pass.text.isEmpty ? null : _go,
+            style: TextButton.styleFrom(foregroundColor: danger),
+            child: Text(_busy ? 'Eliminando…' : 'Eliminar'),
+          ),
+        ],
+      );
 }
 
 final _compactButton = ButtonStyle(

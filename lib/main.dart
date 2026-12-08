@@ -84,7 +84,9 @@ class MainApp extends StatelessWidget {
         home: ValueListenableBuilder(
           valueListenable: api.user,
           builder: (_, user, _) => switch (user) {
-            null => const Shell(key: ValueKey('guest'), user: null),
+            null => ValueListenableBuilder(
+                valueListenable: api.adult,
+                builder: (_, ok, _) => ok ? const Shell(key: ValueKey('guest'), user: null) : const AgeGateScreen()),
             {'emailVerifiedAt': null} => VerifyEmailScreen(email: '${user['email']}'),
             _ => Shell(key: ValueKey(user['id']), user: user),
           },
@@ -141,15 +143,18 @@ class _AuthScreenState extends State<AuthScreen> with Busy {
   final _name = TextEditingController();
   final _username = TextEditingController();
   final _otp = TextEditingController();
+  final _birth = TextEditingController();
   late bool _register = widget.register;
   bool _terms = false, _needOtp = false;
 
   Future<void> _submit() => run(() async {
         final email = _email.text.trim();
         if (_register) {
-          final u = _username.text.trim();
+          final u = _username.text.trim(), birth = isoDate(_birth.text);
+          if (birth == null) throw ApiException(0, 'Escribe tu fecha de nacimiento como DD/MM/AAAA');
           await api.register(
-              email: email, password: _pass.text, fullName: _name.text.trim(), username: u.isEmpty ? null : u);
+              email: email, password: _pass.text, fullName: _name.text.trim(), birthDate: birth, username: u.isEmpty ? null : u);
+          unawaited(api.confirmAdult());
         } else {
           try {
             await api.login(email, _pass.text, otp: _needOtp ? _otp.text.trim() : null);
@@ -182,6 +187,13 @@ class _AuthScreenState extends State<AuthScreen> with Busy {
                   const SizedBox(height: 12),
                   TextField(controller: _username, decoration: const InputDecoration(labelText: 'Usuario (opcional)')),
                   const SizedBox(height: 12),
+                  TextField(
+                      controller: _birth,
+                      keyboardType: TextInputType.datetime,
+                      autofillHints: const [AutofillHints.birthday],
+                      decoration: const InputDecoration(
+                          labelText: 'Fecha de nacimiento', hintText: 'DD/MM/AAAA', helperText: 'Tapza es solo para mayores de 18')),
+                  const SizedBox(height: 12),
                 ],
                 TextField(
                     controller: _email,
@@ -213,9 +225,13 @@ class _AuthScreenState extends State<AuthScreen> with Busy {
                     onChanged: (v) => setState(() => _terms = v ?? false),
                     contentPadding: EdgeInsets.zero,
                     controlAffinity: ListTileControlAffinity.leading,
-                    // ponytail: falta enlazar los textos legales cuando existan (Documento §12.4).
                     title: const Text('Acepto los Términos y la Política de privacidad'),
                   ),
+                if (_register)
+                  Wrap(spacing: 4, children: [
+                    TextButton(onPressed: () => openLegal(context, 'terminos'), child: const Text('Leer Términos')),
+                    TextButton(onPressed: () => openLegal(context, 'privacidad'), child: const Text('Leer Privacidad')),
+                  ]),
                 errorLine(context),
                 const SizedBox(height: 24),
                 submit(_register ? 'Crear cuenta' : 'Ingresar', _register && !_terms ? null : _submit),
@@ -240,6 +256,50 @@ class _AuthScreenState extends State<AuthScreen> with Busy {
           ),
         ),
       );
+}
+
+/// Primera vez sin cuenta: Tapza es solo para mayores de 18.
+class AgeGateScreen extends StatefulWidget {
+  const AgeGateScreen({super.key});
+  @override
+  State<AgeGateScreen> createState() => _AgeGateScreenState();
+}
+
+class _AgeGateScreenState extends State<AgeGateScreen> {
+  bool _minor = false;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        body: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              const Center(child: TapzaMark(size: 72)),
+              const SizedBox(height: 16),
+              Text(_minor ? 'Lo sentimos' : 'Solo para mayores de 18', textAlign: TextAlign.center, style: display(28)),
+              const SizedBox(height: 8),
+              Text(
+                  _minor
+                      ? 'Tapza es solo para personas mayores de 18 años.'
+                      : 'Tapza es solo para personas mayores de edad. ¿Tienes 18 años o más?',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: muted)),
+              if (!_minor) ...[
+                const SizedBox(height: 24),
+                FilledButton(onPressed: api.confirmAdult, child: const Text('Sí, tengo 18 o más')),
+                const SizedBox(height: 8),
+                OutlinedButton(onPressed: () => setState(() => _minor = true), child: const Text('No')),
+              ],
+            ]),
+          ),
+        ),
+      );
+}
+
+/// 'DD/MM/AAAA' → 'AAAA-MM-DD' (null si no tiene ese formato; el servidor valida la fecha y la edad).
+String? isoDate(String s) {
+  final m = RegExp(r'^(\d{1,2})/(\d{1,2})/(\d{4})$').firstMatch(s.trim());
+  return m == null ? null : '${m[3]}-${m[2]!.padLeft(2, '0')}-${m[1]!.padLeft(2, '0')}';
 }
 
 class VerifyEmailScreen extends StatefulWidget {

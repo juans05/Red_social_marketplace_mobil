@@ -10,6 +10,9 @@ import 'package:socket_io_client/socket_io_client.dart' as io;
 
 const apiUrl = String.fromEnvironment('API_URL', defaultValue: 'http://10.0.2.2:3001/api/v1');
 
+/// Páginas legales que sirve el backend sin el prefijo /api/v1 (términos, privacidad, normas...).
+Uri legalUrl(String page) => Uri.parse('${apiUrl.replaceFirst(RegExp(r'/api/v1/?$'), '')}/legal/$page');
+
 class ApiException implements Exception {
   ApiException(this.status, this.message, [this.code]);
   final int status;
@@ -36,7 +39,15 @@ class ApiClient {
   void Function()? onAccountRequired;
   Future<void>? _refreshing;
 
+  /// Mirar sin cuenta exige confirmar una vez que se tiene 18 años (Tapza es solo para mayores).
+  final adult = ValueNotifier(false);
+  Future<void> confirmAdult() async {
+    adult.value = true;
+    await _storage.write(key: 'adult', value: '1');
+  }
+
   Future<void> restore() async {
+    adult.value = await _storage.read(key: 'adult') == '1';
     _access = await _storage.read(key: 'access');
     _refresh = await _storage.read(key: 'refresh');
     if (_refresh == null) return;
@@ -53,11 +64,14 @@ class ApiClient {
         if (otp != null && otp.isNotEmpty) 'twoFactorCode': otp,
       });
 
-  Future<void> register({required String email, required String password, required String fullName, String? username}) =>
+  /// birthDate = 'AAAA-MM-DD'; el servidor rechaza a menores de 18.
+  Future<void> register(
+          {required String email, required String password, required String fullName, required String birthDate, String? username}) =>
       _auth('/auth/register', {
         'email': email,
         'password': password,
         'fullName': fullName,
+        'birthDate': birthDate,
         'acceptTerms': true, // la pantalla solo habilita el envío con la casilla marcada
         if (username != null && username.isNotEmpty) 'username': username,
       });
@@ -99,6 +113,12 @@ class ApiClient {
       if (ids.length > 1) 'coverPublicId': ids[1],
       if (caption != null && caption.isNotEmpty) 'caption': caption,
     }) as Map<String, dynamic>;
+  }
+
+  /// Elimina la cuenta en el servidor (anonimiza y cierra sesiones) y borra la sesión local.
+  Future<void> deleteAccount(String password) async {
+    await request('DELETE', '/users/me', body: {'password': password});
+    await _clear();
   }
 
   Future<void> forgotPassword(String email) =>
