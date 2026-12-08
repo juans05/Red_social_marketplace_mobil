@@ -27,6 +27,9 @@ bool hasRole(Json? user, List<String> roles) => (user?['roles'] as List? ?? []).
 /// Avisos sin leer (cabecera de Inicio).
 final notifUnread = ValueNotifier<int>(0);
 
+/// El último short publicado desde esta app: Perfil lo muestra al instante.
+final shortPublished = ValueNotifier<Json?>(null);
+
 Future<void> refreshNotifUnread() async {
   if (api.user.value == null) return;
   try {
@@ -716,6 +719,17 @@ class _NewShortScreenState extends State<NewShortScreen> {
   String _audience = 'PUBLIC';
   bool _commentsOff = false, _hideLikes = false, _hideShares = false, _rights = false, _publishing = false;
   String? _error;
+  List<Json> _products = []; // etiquetados, en orden (solo vendedores)
+  final _seller = hasRole(api.user.value, ['SELLER']);
+
+  Future<void> _pickProducts() async {
+    final picked = await showModalBottomSheet<List<Json>>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => _ProductPicker(selected: _products),
+    );
+    if (picked != null) setState(() => _products = picked);
+  }
 
   @override
   void initState() {
@@ -787,9 +801,21 @@ class _NewShortScreenState extends State<NewShortScreen> {
     try {
       final id = await _upload;
       final v = await api.createVideo(id,
-          caption: _caption.text.trim(), visibility: _audience, commentsOff: _commentsOff, hideLikes: _hideLikes, hideShares: _hideShares);
+          caption: _caption.text.trim(),
+          visibility: _audience,
+          commentsOff: _commentsOff,
+          hideLikes: _hideLikes,
+          hideShares: _hideShares,
+          productIds: [for (final p in _products) p['id'] as String]);
+      shortPublished.value = v;
       if (!mounted) return;
-      Navigator.pop(context, v['status'] == 'READY' ? '¡Short publicado! Ya está en tu perfil' : 'Short enviado. Por el texto lo revisaremos antes de publicarlo y te avisaremos');
+      Navigator.pop(
+          context,
+          switch (v['status']) {
+            'READY' => '¡Short publicado! Ya está en tu perfil',
+            'PROCESSING' => '¡Listo! Lo estamos revisando y se publica en unos segundos',
+            _ => 'Short enviado. Lo revisaremos antes de publicarlo y te avisaremos',
+          });
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -858,6 +884,27 @@ class _NewShortScreenState extends State<NewShortScreen> {
               Text(s.$1, style: const TextStyle(color: muted, fontSize: 13)),
             ]),
           ),
+          if (_seller) ...[
+            const Divider(height: 32),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.sell_outlined),
+              title: Text('Productos', style: display(17)),
+              subtitle: Text(_products.isEmpty ? 'Etiqueta hasta $maxShortProducts de tu tienda para que los separen desde el video' : '${_products.length} etiquetado${_products.length == 1 ? '' : 's'}',
+                  style: const TextStyle(color: muted, fontSize: 13)),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: _pickProducts,
+            ),
+            if (_products.isNotEmpty)
+              Wrap(spacing: 8, runSpacing: 8, children: [
+                for (final p in _products)
+                  InputChip(
+                    avatar: productImage(p, w: 24, h: 24, radius: 6, decodeWidth: 24),
+                    label: Text('${p['title']}', overflow: TextOverflow.ellipsis),
+                    onDeleted: () => setState(() => _products = [..._products]..remove(p)),
+                  ),
+              ]),
+          ],
           const Divider(height: 32),
           Text('¿Quién puede verlo?', style: display(17)),
           _audienceTile('PUBLIC', Icons.public_rounded, 'Público', 'Cualquier persona en Tapza'),
@@ -921,6 +968,78 @@ class _NewShortScreenState extends State<NewShortScreen> {
                   : const Text('Publicar'),
             ),
           ),
+        ),
+      );
+}
+
+const maxShortProducts = 3; // igual que el backend
+
+/// Elegir productos activos de mi tienda para etiquetar en un short. Devuelve la selección en orden.
+class _ProductPicker extends StatefulWidget {
+  const _ProductPicker({required this.selected});
+  final List<Json> selected;
+  @override
+  State<_ProductPicker> createState() => _ProductPickerState();
+}
+
+class _ProductPickerState extends State<_ProductPicker> with Busy {
+  List<Json> _all = [];
+  late final List<Json> _picked = [...widget.selected];
+
+  @override
+  void initState() {
+    super.initState();
+    run(() async => _all = ((await api.request('GET', '/products/mine')) as List).cast<Json>().where((p) => p['status'] == 'ACTIVE').toList());
+  }
+
+  bool _isPicked(Json p) => _picked.any((x) => x['id'] == p['id']);
+
+  void _toggle(Json p) => setState(() {
+        if (_isPicked(p)) {
+          _picked.removeWhere((x) => x['id'] == p['id']);
+        } else if (_picked.length < maxShortProducts) {
+          _picked.add(p);
+        }
+      });
+
+  @override
+  Widget build(BuildContext context) => SafeArea(
+        child: SizedBox(
+          height: MediaQuery.sizeOf(context).height * 0.7,
+          child: Column(children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 4),
+              child: Row(children: [
+                Expanded(child: Text('Etiquetar productos', style: display(18))),
+                Text('${_picked.length}/$maxShortProducts', style: const TextStyle(color: muted)),
+              ]),
+            ),
+            Expanded(
+              child: loading
+                  ? const Center(child: TapzaLoader())
+                  : _all.isEmpty
+                      ? Center(
+                          child: Padding(
+                            padding: const EdgeInsets.all(24),
+                            child: Text(error ?? 'No tienes productos activos en tu tienda', textAlign: TextAlign.center, style: const TextStyle(color: muted)),
+                          ),
+                        )
+                      : ListView(children: [
+                          for (final p in _all)
+                            CheckboxListTile(
+                              value: _isPicked(p),
+                              onChanged: _isPicked(p) || _picked.length < maxShortProducts ? (_) => _toggle(p) : null,
+                              secondary: productImage(p, w: 44, h: 44, radius: 8, decodeWidth: 44),
+                              title: Text('${p['title']}', maxLines: 1, overflow: TextOverflow.ellipsis),
+                              subtitle: Text('${soles(p['price'])} · ${p['stock'] ?? 0} en stock'),
+                            ),
+                        ]),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
+              child: FilledButton(onPressed: () => Navigator.pop(context, _picked), child: const Text('Listo')),
+            ),
+          ]),
         ),
       );
 }
@@ -1049,7 +1168,7 @@ class _VideoPageState extends State<VideoPage> {
 
   Future<void> _share() async {
     final owner = widget.video['owner'] as Json;
-    await SharePlus.instance.share(ShareParams(text: 'Mira este short de @${owner['username']} en Tapza: ${profileLink('${owner['username']}')}'));
+    await SharePlus.instance.share(ShareParams(text: 'Mira este short de @${owner['username']} en Tapza: ${videoLink('${widget.video['id']}')}'));
     try {
       final r = await api.request('POST', '/videos/${widget.video['id']}/share', auth: api.user.value != null) as Json;
       if (mounted) setState(() => _shares = r['shareCount'] as int?);
@@ -1086,6 +1205,7 @@ class _VideoPageState extends State<VideoPage> {
     final v = widget.video, owner = v['owner'] as Json, c = _c;
     final thumb = v['thumbnailUrl'] as String?;
     final caption = v['caption'] as String?;
+    final products = ((v['products'] as List?) ?? const []).cast<Json>();
     final player = GestureDetector(
       onTap: () {
         if (c == null || !c.value.isInitialized) return;
@@ -1157,6 +1277,18 @@ class _VideoPageState extends State<VideoPage> {
             const SizedBox(height: 8),
             Text(caption!, maxLines: 3, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, height: 1.35)),
           ],
+          if (products.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            SizedBox(
+              height: 64,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: products.length,
+                separatorBuilder: (_, _) => const SizedBox(width: 8),
+                itemBuilder: (_, i) => _ShortProduct(product: products[i], wide: products.length == 1),
+              ),
+            ),
+          ],
           const SizedBox(height: 12),
           Wrap(spacing: 8, children: [
             pill(_liked ? Icons.favorite_rounded : Icons.favorite_border_rounded, _likes == null ? '' : compact(_likes), () => withAccount(context, 'para dar me gusta', _toggleLike),
@@ -1171,6 +1303,49 @@ class _VideoPageState extends State<VideoPage> {
   }
 }
 
+
+/// Producto etiquetado en un short: foto, nombre, precio y Separar (abre la hoja de tallas).
+class _ShortProduct extends StatelessWidget {
+  const _ShortProduct({required this.product, required this.wide});
+  final Json product;
+  final bool wide; // uno solo: ocupa todo el ancho
+  @override
+  Widget build(BuildContext context) {
+    final p = product, soldOut = (p['stock'] as int? ?? 0) == 0;
+    void open() => withAccount(context, 'para separar', () => showHoldSheet(context, p));
+    return Semantics(
+      button: true,
+      label: '${p['title']}, ${soles(p['price'])}${soldOut ? ', agotado' : ''}. Separar',
+      excludeSemantics: true,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: soldOut ? null : open,
+        child: Container(
+          width: wide ? MediaQuery.sizeOf(context).width - 32 : 250,
+          padding: const EdgeInsets.all(8),
+          decoration: BoxDecoration(borderRadius: BorderRadius.circular(14), border: Border.all(color: line, width: 1.5)),
+          child: Row(children: [
+            productImage(p, w: 46, h: 46, radius: 10, decodeWidth: 46),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('${p['title']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                Text(soldOut ? 'Agotado' : soles(p['price']), style: soldOut ? const TextStyle(color: muted, fontSize: 13) : display(14)),
+              ]),
+            ),
+            const SizedBox(width: 6),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                  backgroundColor: fucsia, foregroundColor: ink, minimumSize: const Size(0, 36), padding: const EdgeInsets.symmetric(horizontal: 12)),
+              onPressed: soldOut ? null : open,
+              child: const Text('Separar'),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+}
 
 /// Comentarios de un video. Devuelve el total al cerrar para actualizar el contador.
 class CommentsSheet extends StatefulWidget {
@@ -1260,6 +1435,42 @@ void openProfile(BuildContext context, String username) {
 
 void openVideos(BuildContext context, List<Json> videos, int index) => Navigator.of(context).push(MaterialPageRoute(
     builder: (_) => Scaffold(appBar: AppBar(), body: SafeArea(top: false, child: VideoFeed(videos: videos, initialIndex: index)))));
+
+/// Un short abierto desde su enlace (`tapza://open/v/<id>`).
+class ShortScreen extends StatefulWidget {
+  const ShortScreen({super.key, required this.id});
+  final String id;
+  @override
+  State<ShortScreen> createState() => _ShortScreenState();
+}
+
+class _ShortScreenState extends State<ShortScreen> with Busy {
+  Json? _video;
+
+  @override
+  void initState() {
+    super.initState();
+    run(() async => _video = await api.request('GET', '/videos/${Uri.encodeComponent(widget.id)}') as Json);
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(),
+        body: SafeArea(
+          top: false,
+          child: _video != null
+              ? VideoFeed(videos: [_video!])
+              : Center(
+                  child: loading
+                      ? const TapzaLoader()
+                      : Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Text(error ?? 'Este short no está disponible', textAlign: TextAlign.center, style: const TextStyle(color: muted)),
+                        ),
+                ),
+        ),
+      );
+}
 
 /// Grilla de 3 columnas pegadas con el número de vistas.
 class VideoGrid extends StatelessWidget {
@@ -1519,7 +1730,7 @@ class _ProfileScreenState extends State<ProfileScreen> with Busy {
           : RefreshIndicator(
               onRefresh: _load,
               child: ListView(children: [
-                ProfileHeader(profile: p),
+                ProfileHeader(profile: p, onListClosed: _load),
                 if (p['followsMe'] == true || p['isCloseFriend'] == true)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
@@ -1591,24 +1802,204 @@ class _ProfileScreenState extends State<ProfileScreen> with Busy {
 }
 
 /// Cabecera de perfil: foto a la izquierda, cifras a la derecha, nombre y biografía debajo.
+/// Seguidores y seguidos de un perfil, en dos pestañas, con buscador y Seguir/Siguiendo.
+/// En mi propio perfil, además, puedo quitar seguidores.
+class FollowListScreen extends StatelessWidget {
+  const FollowListScreen({super.key, required this.username, required this.kind, required this.isMe});
+  final String username, kind; // kind: followers | following
+  final bool isMe;
+  @override
+  Widget build(BuildContext context) => DefaultTabController(
+        length: 2,
+        initialIndex: kind == 'following' ? 1 : 0,
+        child: Scaffold(
+          appBar: AppBar(
+            title: Text('@$username'),
+            bottom: const TabBar(labelColor: ink, indicatorColor: fucsia, tabs: [Tab(text: 'Seguidores'), Tab(text: 'Seguidos')]),
+          ),
+          body: TabBarView(children: [
+            _FollowList(username: username, kind: 'followers', isMe: isMe),
+            _FollowList(username: username, kind: 'following', isMe: isMe),
+          ]),
+        ),
+      );
+}
+
+class _FollowList extends StatefulWidget {
+  const _FollowList({required this.username, required this.kind, required this.isMe});
+  final String username, kind;
+  final bool isMe;
+  @override
+  State<_FollowList> createState() => _FollowListState();
+}
+
+class _FollowListState extends State<_FollowList> with Busy, AutomaticKeepAliveClientMixin {
+  final _items = <Json>[];
+  String? _cursor;
+  bool _done = false;
+  String _q = '';
+  Timer? _debounce;
+
+  @override
+  bool get wantKeepAlive => true; // no recarga al cambiar de pestaña
+
+  @override
+  void initState() {
+    super.initState();
+    _more(reset: true);
+  }
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _more({bool reset = false}) async {
+    if (!reset && (loading || _done)) return; // una búsqueda nueva no espera a la anterior
+    final q = _q;
+    await run(() async {
+      final r = await api.request('GET',
+          '/users/${Uri.encodeComponent(widget.username)}/${widget.kind}?${Uri(queryParameters: {if (q.isNotEmpty) 'q': q, if (!reset && _cursor != null) 'cursor': _cursor}).query}') as Json;
+      if (q != _q) return; // llegó tarde: ya se buscó otra cosa
+      if (reset) _items.clear();
+      _items.addAll((r['items'] as List).cast<Json>());
+      _cursor = r['nextCursor'] as String?;
+      _done = _cursor == null;
+    });
+  }
+
+  void _search(String v) {
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 400), () {
+      _q = v.trim();
+      _done = false;
+      _more(reset: true);
+    });
+  }
+
+  Future<void> _toggleFollow(Json u) async {
+    final on = u['isFollowing'] != true;
+    setState(() => u['isFollowing'] = on);
+    try {
+      await api.request(on ? 'POST' : 'DELETE', '/users/${u['id']}/follow');
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => u['isFollowing'] = !on);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorText(e))));
+    }
+  }
+
+  Future<void> _remove(Json u) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('¿Quitar seguidor?'),
+        content: Text('@${u['username']} dejará de seguirte. No le avisaremos.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancelar')),
+          TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Quitar', style: TextStyle(color: danger))),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await run(() async {
+      await api.request('DELETE', '/users/me/followers/${u['id']}');
+      _items.remove(u);
+    });
+  }
+
+  Widget? _actions(Json u) {
+    if (u['isMe'] == true) return null;
+    final following = u['isFollowing'] == true;
+    final follow = following
+        ? OutlinedButton(style: _compactButton, onPressed: () => _toggleFollow(u), child: const Text('Siguiendo'))
+        : FilledButton(
+            style: _compactButton.merge(FilledButton.styleFrom(backgroundColor: fucsia, foregroundColor: ink)),
+            onPressed: () => withAccount(context, 'para seguir', () => _toggleFollow(u)),
+            child: const Text('Seguir'));
+    if (!(widget.isMe && widget.kind == 'followers')) return follow;
+    // Mis seguidores: seguir de vuelta (si aún no) y quitar.
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      if (!following) ...[follow, const SizedBox(width: 6)],
+      OutlinedButton(style: _compactButton, onPressed: () => _remove(u), child: const Text('Quitar')),
+    ]);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return NotificationListener<ScrollNotification>(
+      onNotification: (n) {
+        if (n.metrics.extentAfter < 400) _more();
+        return false;
+      },
+      child: ListView(children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+          child: TextField(
+            onChanged: _search,
+            textInputAction: TextInputAction.search,
+            decoration: const InputDecoration(hintText: 'Buscar', prefixIcon: Icon(Icons.search_rounded), isDense: true),
+          ),
+        ),
+        Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: errorLine(context)),
+        for (final u in _items)
+          ListTile(
+            leading: Avatar(user: u, size: 44),
+            title: Text('${u['displayName'] ?? u['username']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
+            subtitle: Text('@${u['username']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: muted)),
+            trailing: _actions(u),
+            onTap: () => openProfile(context, '${u['username']}'),
+          ),
+        if (loading)
+          const Padding(padding: EdgeInsets.all(24), child: Center(child: TapzaLoader()))
+        else if (_items.isEmpty && error == null)
+          Padding(
+            padding: const EdgeInsets.all(32),
+            child: Text(
+                _q.isNotEmpty
+                    ? 'Nadie coincide con "$_q"'
+                    : widget.kind == 'followers'
+                        ? (widget.isMe ? 'Todavía no tienes seguidores' : 'Todavía no tiene seguidores')
+                        : (widget.isMe ? 'Todavía no sigues a nadie' : 'Todavía no sigue a nadie'),
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: muted)),
+          ),
+      ]),
+    );
+  }
+}
+
 class ProfileHeader extends StatelessWidget {
-  const ProfileHeader({super.key, required this.profile, this.onAvatarTap});
+  const ProfileHeader({super.key, required this.profile, this.onAvatarTap, this.onListClosed});
   final Json profile;
   final VoidCallback? onAvatarTap;
+  final VoidCallback? onListClosed; // al volver de seguidores/seguidos, para refrescar los números
 
   @override
   Widget build(BuildContext context) {
     final p = profile;
-    Widget stat(Object? n, String label) => Expanded(
+    Future<void> openList(String kind) async {
+      await Navigator.of(context).push(MaterialPageRoute(builder: (_) => FollowListScreen(username: '${p['username']}', kind: kind, isMe: p['id'] == api.user.value?['id'])));
+      onListClosed?.call();
+    }
+
+    Widget stat(Object? n, String label, {VoidCallback? onTap}) => Expanded(
           child: Semantics(
             label: '${n ?? 0} $label',
+            button: onTap != null,
             excludeSemantics: true,
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Column(children: [
-                Text(compact((n as num?) ?? 0), style: display(16)),
-                Text(label, style: const TextStyle(fontSize: 12, color: muted)),
-              ]),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(10),
+              onTap: onTap,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Column(children: [
+                  Text(compact((n as num?) ?? 0), style: display(16)),
+                  Text(label, style: const TextStyle(fontSize: 12, color: muted)),
+                ]),
+              ),
             ),
           ),
         );
@@ -1652,7 +2043,11 @@ class ProfileHeader extends StatelessWidget {
                 child: Text('${p['displayName'] ?? p['username']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: display(16)),
               ),
               const SizedBox(height: 8),
-              Row(children: [stat(p['videos'], 'shorts'), stat(p['followers'], 'seguidores'), stat(p['following'], 'seguidos')]),
+              Row(children: [
+                stat(p['videos'], 'shorts'),
+                stat(p['followers'], 'seguidores', onTap: () => openList('followers')),
+                stat(p['following'], 'seguidos', onTap: () => openList('following')),
+              ]),
             ]),
           ),
         ]),
@@ -1687,6 +2082,7 @@ class MyProfileScreen extends StatefulWidget {
 }
 
 const videoStatus = {
+  'PROCESSING': ('Revisando…', brandLime, inkDark),
   'PENDING_REVIEW': ('En revisión', brandLime, inkDark),
   'READY': ('Publicado', brandPurple, Colors.white),
   'REJECTED': ('Rechazado', Color(0xFFB3261E), Colors.white),
@@ -1703,6 +2099,19 @@ class _MyProfileScreenState extends State<MyProfileScreen> with Busy {
   void initState() {
     super.initState();
     _load();
+    shortPublished.addListener(_onPublished);
+  }
+
+  @override
+  void dispose() {
+    shortPublished.removeListener(_onPublished);
+    super.dispose();
+  }
+
+  /// El short recién publicado aparece arriba sin recargar la pantalla.
+  void _onPublished() {
+    final v = shortPublished.value;
+    if (v != null && mounted && !_videos.any((x) => x['id'] == v['id'])) setState(() => _videos.insert(0, v));
   }
 
   Future<void> _load() => run(() async {
@@ -1811,7 +2220,7 @@ class _MyProfileScreenState extends State<MyProfileScreen> with Busy {
       body: RefreshIndicator(
         onRefresh: _load,
         child: ListView(children: [
-          ProfileHeader(profile: _profile ?? widget.user, onAvatarTap: loading ? null : _changeAvatar),
+          ProfileHeader(profile: _profile ?? widget.user, onAvatarTap: loading ? null : _changeAvatar, onListClosed: _load),
           if (_status != null) ...[const LinearProgressIndicator(), Padding(padding: const EdgeInsets.all(8), child: Text(_status!, textAlign: TextAlign.center))],
           Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: errorLine(context)),
           Padding(
@@ -1917,7 +2326,9 @@ Widget _thumb(Json v, double width) {
     child: const Center(child: Icon(Icons.play_arrow_rounded, color: Colors.white, size: 30)),
   );
   final url = v['thumbnailUrl'] as String?;
-  return url == null ? fallback : netImage(url, decodeWidth: width, fit: BoxFit.cover, fallback: fallback);
+  // Mientras llega la portada (la de un short recién subido tarda unos segundos): recuadro gris que carga.
+  const loading = ColoredBox(color: line, child: Center(child: SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2, color: muted))));
+  return url == null ? fallback : netImage(url, decodeWidth: width, fit: BoxFit.cover, fallback: fallback, loading: loading);
 }
 
 /// Configuración y actividad: todo lo de la cuenta en una lista con secciones y buscador.
@@ -2646,6 +3057,9 @@ class _StoreProductsState extends State<StoreProducts> with Busy {
 
 /// Enlace público del perfil: una página web que abre la app (sirve para el QR y para WhatsApp).
 String profileLink(String username) => '${apiUrl.replaceFirst(RegExp(r'/api/v1/?$'), '')}/u/${Uri.encodeComponent(username)}';
+
+/// Enlace público a un short: abre su página web, y desde ahí el short en la app.
+String videoLink(String id) => '${apiUrl.replaceFirst(RegExp(r'/api/v1/?$'), '')}/v/${Uri.encodeComponent(id)}';
 
 /// Compartir perfil, como en Instagram: QR grande para escanear, compartir por cualquier app o copiar el enlace.
 Future<void> showShareProfile(BuildContext context, Json profile) {

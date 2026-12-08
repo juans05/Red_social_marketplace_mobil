@@ -118,11 +118,17 @@ class ApiClient {
 
   /// Publica un short ya subido. [visibility]: PUBLIC, FOLLOWERS o CLOSE_FRIENDS.
   Future<Map<String, dynamic>> createVideo(String publicId,
-          {String? caption, String visibility = 'PUBLIC', bool commentsOff = false, bool hideLikes = false, bool hideShares = false}) async =>
+          {String? caption,
+          String visibility = 'PUBLIC',
+          bool commentsOff = false,
+          bool hideLikes = false,
+          bool hideShares = false,
+          List<String> productIds = const []}) async =>
       await request('POST', '/videos', body: {
         'publicId': publicId,
         'rightsConfirmed': true, // solo se llama tras marcar la declaración
         if (caption != null && caption.isNotEmpty) 'caption': caption,
+        if (productIds.isNotEmpty) 'productIds': productIds,
         'visibility': visibility,
         'commentsOff': commentsOff,
         'hideLikes': hideLikes,

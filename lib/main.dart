@@ -82,10 +82,15 @@ class MainApp extends StatelessWidget {
         locale: const Locale('es'),
         supportedLocales: const [Locale('es')],
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
-        // Enlace tapza://open/u/<usuario> (QR o enlace compartido): abre ese perfil.
-        onGenerateRoute: (s) => s.name != null && s.name!.startsWith('/u/') && s.name!.length > 3
-            ? MaterialPageRoute(builder: (_) => ProfileScreen(username: Uri.decodeComponent(s.name!.substring(3))))
-            : null,
+        // Enlaces tapza://open/u/<usuario> (perfil) y tapza://open/v/<id> (short), del QR o de un enlace compartido.
+        onGenerateRoute: (s) {
+          final name = s.name ?? '';
+          if (name.length <= 3) return null;
+          final rest = Uri.decodeComponent(name.substring(3));
+          if (name.startsWith('/u/')) return MaterialPageRoute(builder: (_) => ProfileScreen(username: rest));
+          if (name.startsWith('/v/')) return MaterialPageRoute(builder: (_) => ShortScreen(id: rest));
+          return null;
+        },
         home: ValueListenableBuilder(
           valueListenable: api.user,
           builder: (_, user, _) => switch (user) {
