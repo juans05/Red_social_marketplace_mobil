@@ -1008,6 +1008,32 @@ class _SellerScreenState extends State<SellerScreen> with Busy {
     }
   }
 
+  Future<void> _sendDocuments() async {
+    final sent = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => StoreDocumentsScreen(store: _store!)));
+    if (sent == true) await _load();
+  }
+
+  /// Estado de la verificación para vender en LIVE: qué falta, en revisión o por qué se rechazó.
+  Widget _verificationBanner(Json s) {
+    final sent = (s['documents'] as Map?)?['selfie'] == true;
+    final rejected = s['verificationStatus'] == 'REJECTED';
+    final (text, action) = rejected
+        ? ('Tu tienda no fue aprobada para vender en vivo${s['verificationNote'] != null ? ': ${s['verificationNote']}' : '.'} Corrige tus documentos y vuelve a enviarlos.', 'Corregir documentos')
+        : sent
+            ? ('Estamos revisando tus documentos. Mientras tanto puedes subir productos y hacer LIVEs sociales.', null)
+            : ('Para vender en LIVE, envía una selfie con tu DNI y fotos de tu negocio. Los revisamos y te avisamos.', 'Enviar documentos');
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(color: const Color(0xFFFFF7E0), borderRadius: BorderRadius.circular(14)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(text, style: const TextStyle(fontSize: 13)),
+        if (action != null)
+          Padding(padding: const EdgeInsets.only(top: 8), child: FilledButton(onPressed: _sendDocuments, child: Text(action))),
+      ]),
+    );
+  }
+
   Future<void> _editProduct([Json? p]) async {
     final saved = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => ProductForm(product: p)));
     if (saved == true) await _load();
@@ -1048,18 +1074,7 @@ class _SellerScreenState extends State<SellerScreen> with Busy {
                   onRefresh: _load,
                   child: ListView(padding: const EdgeInsets.fromLTRB(16, 0, 16, 96), children: [
                     errorLine(context),
-                    if (s['verificationStatus'] != 'APPROVED')
-                      Container(
-                        margin: const EdgeInsets.only(bottom: 12),
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(color: const Color(0xFFFFF7E0), borderRadius: BorderRadius.circular(14)),
-                        child: Text(
-                          s['verificationStatus'] == 'REJECTED'
-                              ? 'Tu tienda no fue aprobada para vender en vivo. Escríbenos para revisarlo.'
-                              : 'Estamos revisando tu tienda. Mientras tanto puedes subir productos y hacer LIVEs sociales.',
-                          style: const TextStyle(fontSize: 13),
-                        ),
-                      ),
+                    if (s['verificationStatus'] != 'APPROVED') _verificationBanner(s),
                     if (!offersDelivery(s))
                       Container(
                         margin: const EdgeInsets.only(bottom: 12),
@@ -1233,6 +1248,125 @@ class _StoreOrdersScreenState extends State<StoreOrdersScreen> with Busy {
           for (final o in shown) storeOrderTile(context, o, _load),
         ]),
       ),
+    );
+  }
+}
+
+/// Documentos para que el equipo verifique la tienda: selfie con DNI, fotos del negocio y RUC (opcional).
+/// Son privados: solo los ve el equipo de Tapza.
+class StoreDocumentsScreen extends StatefulWidget {
+  const StoreDocumentsScreen({super.key, required this.store});
+  final Json store;
+  @override
+  State<StoreDocumentsScreen> createState() => _StoreDocumentsScreenState();
+}
+
+class _StoreDocumentsScreenState extends State<StoreDocumentsScreen> with Busy {
+  late final _ruc = TextEditingController(text: widget.store['ruc'] as String? ?? '');
+  XFile? _selfie;
+  final _photos = <XFile>[];
+  String? _status;
+
+  Future<void> _takeSelfie() async {
+    final f = await ImagePicker().pickImage(source: ImageSource.camera, preferredCameraDevice: CameraDevice.front, maxWidth: 1600, imageQuality: 85);
+    if (f != null) setState(() => _selfie = f);
+  }
+
+  Future<void> _addPhotos() async {
+    final room = 3 - _photos.length;
+    final picked = room == 1
+        ? [?await ImagePicker().pickImage(source: ImageSource.gallery, maxWidth: 1600, imageQuality: 85)]
+        : await ImagePicker().pickMultiImage(maxWidth: 1600, imageQuality: 85, limit: room);
+    if (picked.isNotEmpty) setState(() => _photos.addAll(picked.take(room)));
+  }
+
+  String? get _rucError {
+    final r = _ruc.text.trim();
+    return r.isEmpty || RegExp(r'^(10|20)\d{9}$').hasMatch(r) ? null : 'Son 11 dígitos y empieza en 10 o 20';
+  }
+
+  Future<void> _send() => run(() async {
+        final nav = Navigator.of(context);
+        setState(() => _status = 'Subiendo selfie…');
+        final selfie = await api.uploadMedia('kyc', _selfie!.path);
+        final photos = <String>[];
+        for (final (i, p) in _photos.indexed) {
+          setState(() => _status = 'Subiendo foto ${i + 1} de ${_photos.length}…');
+          photos.add(await api.uploadMedia('kyc', p.path));
+        }
+        setState(() => _status = 'Enviando…');
+        await api.request('PUT', '/stores/me/documents', body: {
+          'selfiePublicId': selfie,
+          'businessPhotoIds': photos,
+          if (_ruc.text.trim().isNotEmpty) 'ruc': _ruc.text.trim(),
+        });
+        nav.pop(true);
+      }).whenComplete(() {
+        if (mounted) setState(() => _status = null);
+      });
+
+  Widget _thumb(XFile f, {VoidCallback? onRemove}) => Stack(children: [
+        ClipRRect(borderRadius: BorderRadius.circular(12), child: Image.file(File(f.path), width: 96, height: 128, fit: BoxFit.cover, cacheWidth: 192)),
+        if (onRemove != null)
+          Positioned(
+            right: 2,
+            top: 2,
+            child: IconButton.filled(
+              tooltip: 'Quitar',
+              style: IconButton.styleFrom(backgroundColor: Colors.black54, minimumSize: const Size(32, 32)),
+              onPressed: onRemove,
+              icon: const Icon(Icons.close_rounded, size: 16, color: Colors.white),
+            ),
+          ),
+      ]);
+
+  @override
+  Widget build(BuildContext context) {
+    final ready = _selfie != null && _photos.isNotEmpty && _rucError == null && !loading;
+    final already = (widget.store['documents'] as Map?)?['selfie'] == true;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Verificar mi tienda')),
+      body: ListView(padding: const EdgeInsets.fromLTRB(20, 8, 20, 24), children: [
+        const Text('Con esto comprobamos que tu tienda es real antes de que vendas en LIVE. Tus documentos son privados: solo los ve el equipo de Tapza.',
+            style: TextStyle(color: muted, height: 1.4)),
+        if (already)
+          const Padding(
+            padding: EdgeInsets.only(top: 8),
+            child: Text('Ya enviaste documentos antes. Al enviar de nuevo, se reemplazan.', style: TextStyle(color: muted, fontSize: 13)),
+          ),
+        const SizedBox(height: 20),
+        Text('1. Selfie con tu DNI', style: display(17)),
+        const Text('Sostén tu DNI junto a tu cara. Que se lean tu nombre y tu foto del DNI.', style: TextStyle(color: muted, fontSize: 13)),
+        const SizedBox(height: 10),
+        Row(children: [
+          if (_selfie != null) ...[_thumb(_selfie!), const SizedBox(width: 12)],
+          OutlinedButton.icon(onPressed: loading ? null : _takeSelfie, icon: const Icon(Icons.photo_camera_front_outlined), label: Text(_selfie == null ? 'Tomar selfie' : 'Tomar otra')),
+        ]),
+        const SizedBox(height: 24),
+        Text('2. Fotos de tu negocio', style: display(17)),
+        const Text('De 1 a 3 fotos de tu local, almacén o tu mercadería real.', style: TextStyle(color: muted, fontSize: 13)),
+        const SizedBox(height: 10),
+        Wrap(spacing: 10, runSpacing: 10, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          for (final p in _photos) _thumb(p, onRemove: loading ? null : () => setState(() => _photos.remove(p))),
+          if (_photos.length < 3)
+            OutlinedButton.icon(onPressed: loading ? null : _addPhotos, icon: const Icon(Icons.add_photo_alternate_outlined), label: const Text('Agregar fotos')),
+        ]),
+        const SizedBox(height: 24),
+        Text('3. RUC (opcional)', style: display(17)),
+        const Text('Solo si tienes un negocio formal. Si no, puedes vender como persona natural.', style: TextStyle(color: muted, fontSize: 13)),
+        const SizedBox(height: 10),
+        TextField(
+          controller: _ruc,
+          keyboardType: TextInputType.number,
+          maxLength: 11,
+          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+          onChanged: (_) => setState(() {}),
+          decoration: InputDecoration(labelText: 'RUC', errorText: _rucError),
+        ),
+        errorLine(context),
+        if (_status != null) Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(_status!, style: const TextStyle(color: muted))),
+        FilledButton(onPressed: ready ? _send : null, child: loading ? const Text('Enviando…') : const Text('Enviar para revisión')),
+      ]),
     );
   }
 }

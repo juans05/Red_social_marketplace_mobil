@@ -244,6 +244,8 @@ io.Socket liveSocket(String liveId) {
     io.OptionBuilder().setTransports(['websocket']).disableAutoConnect().enableForceNew().setAuth({'token': api.accessToken ?? ''}).build(),
   );
   s.onConnect((_) => s.emit('join', {'liveId': liveId}));
+  // El token se lee en cada (re)conexión: tras un corte no se usa el de hace 15 minutos ya vencido.
+  s.auth = (void Function(dynamic) send) => send({'token': api.accessToken ?? ''});
   return s..connect();
 }
 
@@ -253,7 +255,9 @@ io.Socket chatSocket() {
   return io.io(
     '${base.scheme}://${base.authority}/chat',
     io.OptionBuilder().setTransports(['websocket']).disableAutoConnect().enableForceNew().setAuth({'token': api.accessToken ?? ''}).build(),
-  )..connect();
+  )
+    ..auth = ((void Function(dynamic) send) => send({'token': api.accessToken ?? ''}))
+    ..connect();
 }
 
 final api = ApiClient();

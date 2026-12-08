@@ -349,7 +349,7 @@ class _AdminStoresScreenState extends State<AdminStoresScreen> with Busy {
       run(() async => _stores = ((await api.request('GET', '/admin/stores?status=${widget.minutes ? 'APPROVED' : 'PENDING'}')) as List).cast<Json>());
 
   /// Pide un texto de al menos 3 letras (motivo) y, si [minutes], también los minutos.
-  Future<(String, int)?> _ask(String title, String action, {bool minutes = false}) {
+  Future<(String, int)?> _ask(String title, String action, {bool minutes = false, String label = 'Motivo (queda en el registro)'}) {
     final note = TextEditingController(), mins = TextEditingController(text: minutes ? '120' : '');
     return showDialog<(String, int)>(
       context: context,
@@ -361,7 +361,7 @@ class _AdminStoresScreenState extends State<AdminStoresScreen> with Busy {
             title: Text(title),
             content: Column(mainAxisSize: MainAxisSize.min, children: [
               if (minutes) TextField(controller: mins, keyboardType: const TextInputType.numberWithOptions(signed: true), onChanged: (_) => set(() {}), decoration: const InputDecoration(labelText: 'Minutos a agregar (negativo para quitar)')),
-              TextField(controller: note, maxLength: 300, onChanged: (_) => set(() {}), decoration: const InputDecoration(labelText: 'Motivo (queda en el registro)')),
+              TextField(controller: note, maxLength: 300, onChanged: (_) => set(() {}), decoration: InputDecoration(labelText: label)),
             ]),
             actions: [
               TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancelar')),
@@ -374,7 +374,8 @@ class _AdminStoresScreenState extends State<AdminStoresScreen> with Busy {
   }
 
   Future<void> _verify(Json s, bool approve) async {
-    final r = await _ask(approve ? 'Aprobar ${s['name']}' : 'Rechazar ${s['name']}', approve ? 'Aprobar' : 'Rechazar');
+    final r = await _ask(approve ? 'Aprobar ${s['name']}' : 'Rechazar ${s['name']}', approve ? 'Aprobar' : 'Rechazar',
+        label: approve ? 'Nota (queda en el registro)' : 'Motivo: qué debe corregir (la tienda lo verá)');
     if (r == null) return;
     await run(() async => api.request('PUT', '/admin/stores/${s['id']}/verification', body: {'status': approve ? 'APPROVED' : 'REJECTED', 'reason': r.$1}));
     _load();
@@ -386,6 +387,57 @@ class _AdminStoresScreenState extends State<AdminStoresScreen> with Busy {
     await run(() async => api.request('POST', '/admin/credits', body: {'userId': (s['owner'] as Json)['id'], 'seconds': r.$2 * 60, 'note': r.$1}));
     _load();
   }
+
+  /// Lo que hay que revisar antes de aprobar: quién es la dueña, su selfie con DNI, fotos del negocio y RUC.
+  List<Widget> _documents(Json s) {
+    final owner = s['owner'] as Json;
+    final birth = DateTime.tryParse('${owner['birthDate']}');
+    final age = birth == null ? null : (DateTime.now().difference(birth).inDays / 365.25).floor();
+    final photos = ((s['businessPhotoUrls'] as List?) ?? const []).cast<String>();
+    return [
+      const Divider(height: 24),
+      Text('Dueña o dueño: ${owner['displayName']}${age != null ? ' · $age años' : ''}', style: const TextStyle(fontWeight: FontWeight.w600)),
+      Text(s['ruc'] != null ? 'RUC ${s['ruc']}' : 'Sin RUC (persona natural)', style: const TextStyle(fontSize: 13)),
+      const Text('Compara la cara con la foto del DNI y que el nombre coincida.', style: TextStyle(color: muted, fontSize: 12)),
+      const SizedBox(height: 8),
+      SizedBox(
+        height: 132,
+        child: ListView(scrollDirection: Axis.horizontal, children: [
+          if (s['selfieUrl'] != null) _doc('${s['selfieUrl']}', 'Selfie con DNI'),
+          for (final (i, u) in photos.indexed) _doc(u, 'Negocio ${i + 1}'),
+        ]),
+      ),
+    ];
+  }
+
+  Widget _doc(String url, String label) => Padding(
+        padding: const EdgeInsets.only(right: 8),
+        child: Semantics(
+          button: true,
+          label: 'Ver $label',
+          child: InkWell(
+            onTap: () => showDialog<void>(
+              context: context,
+              builder: (c) => Dialog.fullscreen(
+                backgroundColor: Colors.black,
+                child: Stack(children: [
+                  InteractiveViewer(maxScale: 5, child: Center(child: Image.network(url))),
+                  SafeArea(child: IconButton(tooltip: 'Cerrar', onPressed: () => Navigator.pop(c), icon: const Icon(Icons.close_rounded, color: Colors.white))),
+                ]),
+              ),
+            ),
+            child: Column(children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(10),
+                child: Image.network(url, width: 84, height: 112, fit: BoxFit.cover, cacheWidth: 168,
+                    errorBuilder: (_, _, _) => Container(width: 84, height: 112, color: line, child: const Icon(Icons.broken_image_outlined))),
+              ),
+              const SizedBox(height: 2),
+              Text(label, style: const TextStyle(fontSize: 11, color: muted)),
+            ]),
+          ),
+        ),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -412,12 +464,13 @@ class _AdminStoresScreenState extends State<AdminStoresScreen> with Busy {
                   Text([if (s['yapeNumber'] != null) 'Yape ${s['yapeNumber']}', if (s['plinNumber'] != null) 'Plin ${s['plinNumber']}'].join(' · ').ifEmpty('Sin Yape ni Plin'),
                       style: const TextStyle(fontSize: 13)),
                   Text('Saldo: ${((s['balanceSeconds'] as num) / 60).floor()} min de LIVE', style: const TextStyle(fontWeight: FontWeight.w700)),
+                  if (!widget.minutes) ..._documents(s),
                   const SizedBox(height: 10),
                   if (widget.minutes)
                     FilledButton(onPressed: loading ? null : () => _grant(s), child: const Text('Asignar minutos'))
                   else
                     Row(children: [
-                      Expanded(child: FilledButton(onPressed: loading ? null : () => _verify(s, true), child: const Text('Aprobar'))),
+                      Expanded(child: FilledButton(onPressed: loading || s['selfieUrl'] == null ? null : () => _verify(s, true), child: const Text('Aprobar'))),
                       const SizedBox(width: 8),
                       Expanded(child: OutlinedButton(onPressed: loading ? null : () => _verify(s, false), child: const Text('Rechazar'))),
                     ]),

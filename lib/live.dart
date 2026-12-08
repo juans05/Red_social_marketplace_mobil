@@ -97,6 +97,8 @@ mixin LiveRoom<T extends StatefulWidget> on State<T> {
   Json? notice, heldPill; // aviso privado de «Comenta y es tuyo» y pastilla «Alguien separó»
   Json? bigGift; // regalo grande en el centro de la pantalla unos segundos
   Timer? _noticeTimer, _pillTimer, _giftTimer;
+  lk.LocalVideoTrack? preview; // cámara ya abierta antes de empezar: se ve al instante mientras conecta
+  bool _previewPublished = false;
 
   /// Opciones del LIVE que elige quien transmite (botón ⋯).
   bool opt(String k, [bool byDefault = true]) => ((live?['settings'] as Map?)?[k] as bool?) ?? byDefault;
@@ -114,6 +116,16 @@ mixin LiveRoom<T extends StatefulWidget> on State<T> {
     void on(String ev, void Function(dynamic) f) => s.on(ev, (d) {
           if (mounted) setState(() => f(d));
         });
+    // Con datos móviles el socket se corta y reconecta solo; lo que pasó mientras (una oferta, otro
+    // producto en pantalla, una trivia) se perdería. Al reconectar se vuelve a leer el estado del LIVE.
+    var firstConnect = true;
+    s.onConnect((_) {
+      if (firstConnect) {
+        firstConnect = false;
+      } else {
+        resync();
+      }
+    });
     on('chat', (d) {
       chat.add(Map<String, dynamic>.from(d as Map));
       if (chat.length > 60) chat.removeAt(0);
@@ -159,15 +171,37 @@ mixin LiveRoom<T extends StatefulWidget> on State<T> {
     });
   }
 
-  /// Conecta el video de LiveKit. Sin claves configuradas el LIVE sigue (chat, productos), solo sin imagen.
-  Future<void> connectVideo({bool publish = false, lk.CameraPosition camera = lk.CameraPosition.front}) async {
+  /// Estado actual del LIVE (producto en pantalla, oferta, trivia, opciones), por si se perdió algún aviso.
+  Future<void> resync() async {
     try {
-      final t = await api.request('POST', '/lives/$liveId/token') as Json;
+      final l = await api.request('GET', '/lives/$liveId') as Json;
+      if (!mounted) return;
+      setState(() {
+        live = {...?live, ...l};
+        pinned = l['pinned'] as Json?;
+        offer = l['offer'] as Json?;
+        game = l['game'] as Json?;
+        viewers = l['viewers'] as int? ?? viewers;
+        ended = ended || l['status'] == 'ENDED';
+      });
+    } catch (_) {}
+  }
+
+  /// Conecta el video de LiveKit. Sin claves configuradas el LIVE sigue (chat, productos), solo sin imagen.
+  /// [token]: el que ya se pidió al crear el LIVE (ahorra una vuelta). [track]: la cámara ya abierta.
+  Future<void> connectVideo({bool publish = false, lk.CameraPosition camera = lk.CameraPosition.front, Json? token, lk.LocalVideoTrack? track}) async {
+    try {
+      final t = token ?? await api.request('POST', '/lives/$liveId/token') as Json;
       final r = room = lk.Room(roomOptions: const lk.RoomOptions(adaptiveStream: true, dynacast: true));
       r.addListener(_onRoom);
       await r.connect(t['url'] as String, t['token'] as String);
       if (publish) {
-        await r.localParticipant?.setCameraEnabled(true, cameraCaptureOptions: lk.CameraCaptureOptions(cameraPosition: camera));
+        if (track != null) {
+          await r.localParticipant?.publishVideoTrack(track);
+          _previewPublished = true;
+        } else {
+          await r.localParticipant?.setCameraEnabled(true, cameraCaptureOptions: lk.CameraCaptureOptions(cameraPosition: camera));
+        }
         await r.localParticipant?.setMicrophoneEnabled(true);
       }
       _onRoom();
@@ -202,6 +236,7 @@ mixin LiveRoom<T extends StatefulWidget> on State<T> {
     room?.removeListener(_onRoom);
     room?.disconnect();
     room?.dispose();
+    if (!_previewPublished) preview?.dispose(); // si se publicó, la apaga la sala al desconectar
   }
 
   /// Campo para comentar (quien mira) o responder (quien transmite).
@@ -362,7 +397,7 @@ mixin LiveRoom<T extends StatefulWidget> on State<T> {
   }
 
   Widget videoLayer() {
-    final t = videoTrack;
+    final t = videoTrack ?? (_previewPublished ? null : preview); // ya publicada, pausar muestra el aviso
     if (t != null) return lk.VideoTrackRenderer(t, fit: lk.VideoViewFit.cover);
     return DecoratedBox(
       decoration: const BoxDecoration(gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0xFF2A2320), ink])),
@@ -951,17 +986,24 @@ class _CreateScreenState extends State<CreateScreen> with Busy {
         open = true;
         return;
       }
+      final changed = {for (final e in _opts.entries) if (e.value != _defaultOpts[e.key]) e.key: e.value};
+      final Json token;
       try {
-        await api.request('POST', '/lives/${l['id']}/token');
+        // El token del video y las opciones van a la vez; el token se reusa al conectar.
+        (token, _) = await (
+          api.request('POST', '/lives/${l['id']}/token').then((t) => t as Json),
+          changed.isEmpty ? Future<void>.value() : api.request('PATCH', '/lives/${l['id']}/settings', body: changed).then((_) {}, onError: (_) {}), // si falla, se cambian con ⋯
+        ).wait;
       } catch (e) {
         await api.request('POST', '/lives/${l['id']}/end').catchError((_) => null);
-        rethrow;
+        throw e is ParallelWaitError ? e.errors.$1 ?? e : e;
       }
-      final changed = {for (final e in _opts.entries) if (e.value != _defaultOpts[e.key]) e.key: e.value};
-      if (changed.isNotEmpty) await api.request('PATCH', '/lives/${l['id']}/settings', body: changed).catchError((_) => null); // si falla, se cambian con ⋯
       await api.request('POST', '/lives/${l['id']}/start');
-      await _stopCamera();
-      nav.pushReplacement(MaterialPageRoute(fullscreenDialog: true, builder: (_) => BroadcastScreen(liveId: l['id'] as String, camera: _pos)));
+      // La cámara que ya se ve pasa tal cual al LIVE: sin apagarla y volver a abrirla.
+      final cam = _cam;
+      _cam = null;
+      nav.pushReplacement(MaterialPageRoute(
+          fullscreenDialog: true, builder: (_) => BroadcastScreen(liveId: l['id'] as String, camera: _pos, token: token, track: cam)));
     });
     if (open && mounted) await checkOpenLive(context);
   }
@@ -1383,9 +1425,11 @@ class _SheetRow extends StatelessWidget {
 
 /// Pantalla de quien transmite: cámara, chat, cifras (sin nombres) y herramientas de venta.
 class BroadcastScreen extends StatefulWidget {
-  const BroadcastScreen({super.key, required this.liveId, this.camera = lk.CameraPosition.front});
+  const BroadcastScreen({super.key, required this.liveId, this.camera = lk.CameraPosition.front, this.token, this.track});
   final String liveId;
   final lk.CameraPosition camera;
+  final Json? token; // pedido al crear el LIVE
+  final lk.LocalVideoTrack? track; // cámara de la vista previa
   @override
   State<BroadcastScreen> createState() => _BroadcastScreenState();
 }
@@ -1402,7 +1446,10 @@ class _BroadcastScreenState extends State<BroadcastScreen> with LiveRoom, Widget
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    connectRoom().then((_) => connectVideo(publish: true, camera: widget.camera)).catchError((_) {});
+    preview = widget.track;
+    // Chat/productos y video conectan a la vez: el video no espera al chat.
+    connectRoom().catchError((_) {});
+    connectVideo(publish: true, camera: widget.camera, token: widget.token, track: widget.track);
     _loadStats();
     _poll = Timer.periodic(const Duration(seconds: 5), (_) => _loadStats());
   }
@@ -1682,6 +1729,14 @@ class _HostToolsState extends State<HostTools> with Busy, SingleTickerProviderSt
   final _question = TextEditingController();
   final _options = List.generate(4, (_) => TextEditingController());
   int _correct = 0, _prize = 15;
+  late List<Json> _products = widget.products;
+
+  // Crear un producto sin salir del LIVE: la transmisión sigue detrás y la lista se actualiza al volver.
+  Future<void> _newProduct() async {
+    final saved = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => const ProductForm()));
+    if (saved != true || !mounted) return;
+    await run(() async => _products = ((await api.request('GET', '/lives/${widget.liveId}/catalog')) as List).cast<Json>());
+  }
 
   Future<void> _do(String path, Map<String, dynamic> body, String done) => run(() async {
         final nav = Navigator.of(context), messenger = ScaffoldMessenger.of(context);
@@ -1692,7 +1747,7 @@ class _HostToolsState extends State<HostTools> with Busy, SingleTickerProviderSt
 
   @override
   Widget build(BuildContext context) {
-    final products = widget.products;
+    final products = _products;
     final offerP = products.where((p) => p['id'] == _offerProduct).firstOrNull;
     final options = _options.map((c) => c.text.trim()).where((s) => s.isNotEmpty).toList();
     return Padding(
@@ -1705,11 +1760,22 @@ class _HostToolsState extends State<HostTools> with Busy, SingleTickerProviderSt
           Expanded(
             child: TabBarView(controller: _tabs, children: [
               // Mostrar en pantalla
-              CatalogSheet(
-                host: true,
-                items: [for (final p in products) {...p, 'title': '${p['title']}${widget.heldByProduct[p['id']] != null ? ' · ${widget.heldByProduct[p['id']]} separados' : ''}'}],
-                onTap: (p) => _do('pin', {'productId': p['id']}, 'Producto en pantalla'),
-              ),
+              Column(children: [
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                    child: TextButton.icon(onPressed: loading ? null : _newProduct, icon: const Icon(Icons.add_rounded), label: const Text('Nuevo producto')),
+                  ),
+                ),
+                Expanded(
+                  child: CatalogSheet(
+                    host: true,
+                    items: [for (final p in products) {...p, 'title': '${p['title']}${widget.heldByProduct[p['id']] != null ? ' · ${widget.heldByProduct[p['id']]} separados' : ''}'}],
+                    onTap: (p) => _do('pin', {'productId': p['id']}, 'Producto en pantalla'),
+                  ),
+                ),
+              ]),
               // Oferta relámpago
               ListView(padding: const EdgeInsets.all(20), children: [
                 const Text('Descuento por tiempo y unidades limitadas. El precio se respeta para quien separe en ese tiempo.', style: TextStyle(color: muted, fontSize: 13)),
