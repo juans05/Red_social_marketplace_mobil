@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'api.dart';
 import 'live.dart';
 import 'main.dart' show Busy;
+import 'social.dart' show showReportSheet, withAccount;
 import 'theme.dart';
 
 typedef Json = Map<String, dynamic>;
@@ -816,7 +817,15 @@ class _HoldSheetState extends State<_HoldSheet> with Busy {
             ),
           ],
           const SizedBox(height: 12),
-          Text('${p['title']}', style: display(20)),
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Expanded(child: Text('${p['title']}', style: display(20))),
+            IconButton(
+              tooltip: 'Denunciar producto',
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.flag_outlined, color: muted),
+              onPressed: () => withAccount(context, 'para denunciar', () => showReportSheet(context, p['id'] as String, targetType: 'PRODUCT')),
+            ),
+          ]),
           const SizedBox(height: 4),
           Row(children: [
             Text(soles(offer?['offerPrice'] ?? p['price']), style: display(22)),

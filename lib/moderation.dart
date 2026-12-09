@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'api.dart';
+import 'live.dart' show openLive;
 import 'main.dart' show Busy;
 import 'social.dart';
 import 'theme.dart';
@@ -12,7 +13,7 @@ class ModerationScreen extends StatefulWidget {
 }
 
 class _ModerationScreenState extends State<ModerationScreen> with Busy {
-  List<Json> _queue = [], _messages = [];
+  List<Json> _queue = [], _messages = [], _lives = [], _products = [];
   String? _code;
 
   @override
@@ -27,6 +28,8 @@ class _ModerationScreenState extends State<ModerationScreen> with Busy {
       try {
         _queue = ((await api.request('GET', '/moderation/videos')) as List).cast<Json>();
         _messages = ((await api.request('GET', '/moderation/messages')) as List).cast<Json>();
+        _lives = ((await api.request('GET', '/moderation/reports/LIVE')) as List).cast<Json>();
+        _products = ((await api.request('GET', '/moderation/reports/PRODUCT')) as List).cast<Json>();
       } on ApiException catch (e) {
         _code = e.code;
         rethrow;
@@ -127,6 +130,83 @@ class _ModerationScreenState extends State<ModerationScreen> with Busy {
     }
   }
 
+  /// LIVE o producto denunciado: cortar/retirar (suma strike: 90 días sin LIVE) o descartar.
+  Future<void> _resolveListing(String type, Json t, bool remove) async {
+    final reports = (t['reports'] as List).cast<Json>();
+    final messenger = ScaffoldMessenger.of(context);
+    String? note;
+    if (remove) {
+      final c = TextEditingController(text: switch (reports.first['reason']) {
+        'COPYRIGHT' => type == 'LIVE' ? 'Música o contenido con derechos de autor en el LIVE' : 'Foto copiada de otra tienda o marca',
+        'ILLEGAL_GOODS' => 'Réplica o producto prohibido',
+        _ => '',
+      });
+      note = await showDialog<String>(
+        context: context,
+        builder: (d) => AlertDialog(
+          title: Text(type == 'LIVE' ? 'Cortar LIVE' : 'Retirar producto'),
+          content: TextField(controller: c, maxLength: 500, maxLines: 3, decoration: const InputDecoration(labelText: 'Motivo que verá la tienda (mín. 5 letras)')),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(d), child: const Text('Cancelar')),
+            FilledButton(onPressed: () => c.text.trim().length >= 5 ? Navigator.pop(d, c.text.trim()) : null, child: const Text('Confirmar')),
+          ],
+        ),
+      );
+      if (note == null) return;
+    }
+    try {
+      final r = await api.request('POST', '/moderation/reports/$type/${t['id']}/resolve',
+          body: {'remove': remove, if (remove) 'reason': reports.first['reason'], if (remove) 'note': note}) as Json;
+      messenger.showSnackBar(SnackBar(
+          content: Text(!remove
+              ? 'Denuncia descartada'
+              : r['ownerSuspended'] == true
+                  ? 'Hecho. La cuenta quedó suspendida'
+                  : 'Hecho. Strike sumado: 90 días sin LIVE')));
+      _load();
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text(errorText(e))));
+    }
+  }
+
+  Widget _listing(String type, Json t) {
+    final owner = t['owner'] as Json, reports = (t['reports'] as List).cast<Json>();
+    final live = type == 'LIVE', onAir = live && t['status'] == 'LIVE';
+    return Card(
+      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            if (t['image'] != null) ...[ClipRRect(borderRadius: BorderRadius.circular(8), child: Image.network('${t['image']}', width: 44, height: 52, fit: BoxFit.cover, cacheWidth: 88)), const SizedBox(width: 10)],
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('${t['title']}', maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700)),
+                Text([
+                  '@${owner['username']}',
+                  if (t['storeName'] != null) '${t['storeName']}',
+                  if (live) onAir ? 'EN VIVO' : 'terminado',
+                  if (!live && t['status'] != 'ACTIVE') 'ya no está a la venta',
+                  if ((t['ownerStrikes'] as int) > 0) '${t['ownerStrikes']} strike(s)',
+                ].join(' · '), style: const TextStyle(color: muted, fontSize: 13)),
+              ]),
+            ),
+            if (onAir) TextButton(onPressed: () => openLive(context, t['id'] as String), child: const Text('Ver')),
+          ]),
+          const SizedBox(height: 6),
+          Text(
+            reports.map((r) => '${reportReasonsFor(type)[r['reason']] ?? r['reason']}${r['details'] == null ? '' : ': ${r['details']}'}').join('\n'),
+            style: const TextStyle(color: Colors.black54, fontSize: 13),
+          ),
+          Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+            TextButton(onPressed: () => _resolveListing(type, t, false), child: const Text('Descartar')),
+            FilledButton(onPressed: () => _resolveListing(type, t, true), child: Text(live ? (onAir ? 'Cortar LIVE y strike' : 'Sumar strike') : 'Retirar y strike')),
+          ]),
+        ]),
+      ),
+    );
+  }
+
   Widget _message(Json m) {
     final sender = m['sender'] as Json, reports = (m['reports'] as List).cast<Json>();
     return Card(
@@ -188,6 +268,12 @@ class _ModerationScreenState extends State<ModerationScreen> with Busy {
                 onTap: _coins,
               ),
               const Divider(height: 1),
+            ],
+            if (_lives.isNotEmpty || _products.isNotEmpty) ...[
+              const Padding(padding: EdgeInsets.fromLTRB(16, 16, 16, 4), child: Text('LIVE y productos denunciados', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16))),
+              for (final t in _lives) _listing('LIVE', t),
+              for (final t in _products) _listing('PRODUCT', t),
+              const Divider(height: 32),
             ],
             if (_messages.isNotEmpty) ...[
               const Padding(padding: EdgeInsets.fromLTRB(16, 16, 16, 4), child: Text('Mensajes denunciados', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16))),
@@ -393,7 +479,9 @@ class _AdminStoresScreenState extends State<AdminStoresScreen> with Busy {
     final owner = s['owner'] as Json;
     final birth = DateTime.tryParse('${owner['birthDate']}');
     final age = birth == null ? null : (DateTime.now().difference(birth).inDays / 365.25).floor();
-    final photos = ((s['businessPhotoUrls'] as List?) ?? const []).cast<String>();
+    final docs = (s['documents'] as Map?) ?? const {};
+    // Las imágenes pasan por el servidor con la sesión del admin: no hay enlaces que se puedan copiar.
+    String url(int n) => '$apiUrl/admin/stores/${s['id']}/documents/$n';
     return [
       const Divider(height: 24),
       Text('Dueña o dueño: ${owner['displayName']}${age != null ? ' · $age años' : ''}', style: const TextStyle(fontWeight: FontWeight.w600)),
@@ -403,12 +491,14 @@ class _AdminStoresScreenState extends State<AdminStoresScreen> with Busy {
       SizedBox(
         height: 132,
         child: ListView(scrollDirection: Axis.horizontal, children: [
-          if (s['selfieUrl'] != null) _doc('${s['selfieUrl']}', 'Selfie con DNI'),
-          for (final (i, u) in photos.indexed) _doc(u, 'Negocio ${i + 1}'),
+          if (docs['selfie'] == true) _doc(url(0), 'Selfie con DNI'),
+          for (var i = 1; i <= (docs['businessPhotos'] as int? ?? 0); i++) _doc(url(i), 'Negocio $i'),
         ]),
       ),
     ];
   }
+
+  Map<String, String> get _auth => {'Authorization': 'Bearer ${api.accessToken ?? ''}'};
 
   Widget _doc(String url, String label) => Padding(
         padding: const EdgeInsets.only(right: 8),
@@ -421,7 +511,7 @@ class _AdminStoresScreenState extends State<AdminStoresScreen> with Busy {
               builder: (c) => Dialog.fullscreen(
                 backgroundColor: Colors.black,
                 child: Stack(children: [
-                  InteractiveViewer(maxScale: 5, child: Center(child: Image.network(url))),
+                  InteractiveViewer(maxScale: 5, child: Center(child: Image.network(url, headers: _auth))),
                   SafeArea(child: IconButton(tooltip: 'Cerrar', onPressed: () => Navigator.pop(c), icon: const Icon(Icons.close_rounded, color: Colors.white))),
                 ]),
               ),
@@ -429,7 +519,7 @@ class _AdminStoresScreenState extends State<AdminStoresScreen> with Busy {
             child: Column(children: [
               ClipRRect(
                 borderRadius: BorderRadius.circular(10),
-                child: Image.network(url, width: 84, height: 112, fit: BoxFit.cover, cacheWidth: 168,
+                child: Image.network(url, headers: _auth, width: 84, height: 112, fit: BoxFit.cover, cacheWidth: 168,
                     errorBuilder: (_, _, _) => Container(width: 84, height: 112, color: line, child: const Icon(Icons.broken_image_outlined))),
               ),
               const SizedBox(height: 2),
@@ -470,7 +560,7 @@ class _AdminStoresScreenState extends State<AdminStoresScreen> with Busy {
                     FilledButton(onPressed: loading ? null : () => _grant(s), child: const Text('Asignar minutos'))
                   else
                     Row(children: [
-                      Expanded(child: FilledButton(onPressed: loading || s['selfieUrl'] == null ? null : () => _verify(s, true), child: const Text('Aprobar'))),
+                      Expanded(child: FilledButton(onPressed: loading || (s['documents'] as Map?)?['selfie'] != true ? null : () => _verify(s, true), child: const Text('Aprobar'))),
                       const SizedBox(width: 8),
                       Expanded(child: OutlinedButton(onPressed: loading ? null : () => _verify(s, false), child: const Text('Rechazar'))),
                     ]),

@@ -8,7 +8,7 @@ import 'api.dart';
 import 'communities.dart';
 import 'main.dart' show Busy, requireAccount;
 import 'shop.dart';
-import 'social.dart' show publishVideoFlow, BlocksScreen, FriendsScreen;
+import 'social.dart' show publishVideoFlow, BlocksScreen, FriendsScreen, showReportSheet, withAccount;
 import 'theme.dart';
 
 typedef Json = Map<String, dynamic>;
@@ -581,7 +581,14 @@ class _LiveViewerScreenState extends State<LiveViewerScreen> with LiveRoom {
           child: Padding(
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              topBar(),
+              topBar(extra: [
+                if (live?['isHost'] != true)
+                  IconButton(
+                    tooltip: 'Denunciar LIVE',
+                    icon: const Icon(Icons.flag_outlined, color: Colors.white),
+                    onPressed: () => withAccount(context, 'para denunciar', () => showReportSheet(context, liveId, targetType: 'LIVE')),
+                  ),
+              ]),
               if (_error != null) Padding(padding: const EdgeInsets.all(16), child: Text(_error!, style: const TextStyle(color: Colors.white))),
               const SizedBox(height: 10),
               offerBanner(),
@@ -980,6 +987,7 @@ class _CreateScreenState extends State<CreateScreen> with Busy {
           'mode': _commerce ? 'COMMERCE' : 'SOCIAL',
           'visibility': _commerce ? 'PUBLIC' : _audience,
           if (_description.text.trim().isNotEmpty) 'description': _description.text.trim(),
+          'rulesAccepted': true, // vio el aviso de música justo encima del botón: queda registrado
         }) as Json;
       } on ApiException catch (e) {
         if (e.code != 'LIVE_ALREADY_ACTIVE') rethrow;
@@ -1111,6 +1119,18 @@ class _CreateScreenState extends State<CreateScreen> with Busy {
             ]),
             if (error != null)
               Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(error!, style: const TextStyle(color: Color(0xFFFFB4A3), fontSize: 13))),
+            // Aviso antes de cada LIVE: quien transmite no puede decir que no sabía (Términos §4 y §11).
+            const Padding(
+              padding: EdgeInsets.only(bottom: 6),
+              child: Row(children: [
+                Icon(Icons.music_off_outlined, color: Colors.white70, size: 16),
+                SizedBox(width: 6),
+                Expanded(
+                  child: Text('Sin música de otros, ni de fondo. Si suena, pueden cortar tu LIVE y quedarte 90 días sin LIVE.',
+                      style: TextStyle(color: Colors.white70, fontSize: 12)),
+                ),
+              ]),
+            ),
             const SizedBox(height: 6),
             FilledButton.icon(
               style: FilledButton.styleFrom(

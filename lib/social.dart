@@ -946,7 +946,8 @@ class _NewShortScreenState extends State<NewShortScreen> {
             controlAffinity: ListTileControlAffinity.leading,
             title: const Text('El video, la música y las imágenes son míos o tengo permiso para usarlos, y cumple los términos y las normas de comunidad'),
           ),
-          const Text('Se publica al instante y podemos revisarlo después. Subir contenido ajeno puede retirar el video y suspender tu cuenta.',
+          const Text('Usa solo música tuya o libre de derechos: canciones de artistas, aunque suenen de fondo, no. '
+              'Subir contenido ajeno puede retirar el video, dejarte sin LIVE 90 días y suspender tu cuenta.',
               style: TextStyle(color: muted, fontSize: 12)),
           if (_error != null)
             Padding(
@@ -2667,7 +2668,9 @@ class _NotificationsScreenState extends State<NotificationsScreen> with Busy {
         },
       'MODERATION' when p['decision'] == 'APPROVED' =>
         p['limited'] == true ? 'Tu video se publicó con alcance limitado (solo perfil y seguidores)' : 'Tu video fue aprobado y ya está publicado',
-      'MODERATION' => 'Tu video fue retirado: ${p['note'] ?? ''}${p['suspended'] == true ? '. Tu cuenta fue suspendida.' : ''}',
+      'MODERATION' =>
+        '${p['liveId'] != null ? 'Cortamos tu LIVE' : p['productId'] != null ? 'Retiramos tu producto' : 'Tu video fue retirado'}: ${p['note'] ?? ''}'
+            '${p['suspended'] == true ? '. Tu cuenta fue suspendida.' : p['strike'] == true ? '. Sumaste una falta: no puedes hacer LIVE por 90 días.' : ''}',
       _ => 'Notificación',
     };
   }
@@ -2744,26 +2747,47 @@ const reportReasons = {
   'OTHER': 'Otro motivo',
 };
 
-/// Denunciar un video o un mensaje del chat (targetType 'DIRECT_MESSAGE'; sin derechos de autor).
+/// Motivos y textos según qué se denuncia. En un LIVE o un producto, «derechos de autor» lo puede marcar
+/// cualquiera (música de fondo, fotos copiadas); en un video es el aviso formal del titular.
+Map<String, String> reportReasonsFor(String targetType) => switch (targetType) {
+      'DIRECT_MESSAGE' => {...reportReasons}..remove('COPYRIGHT'),
+      'LIVE' => {
+          'COPYRIGHT': 'Música o contenido de otros (canciones, partidos, películas)',
+          'ILLEGAL_GOODS': 'Vende réplicas o productos prohibidos',
+          ...{...reportReasons}..remove('COPYRIGHT')..remove('ILLEGAL_GOODS'),
+        },
+      'PRODUCT' => {
+          'ILLEGAL_GOODS': 'Réplica, marca falsificada o producto prohibido',
+          'COPYRIGHT': 'Foto copiada de otra tienda o marca',
+          'SCAM': 'Estafa o fraude',
+          'SEXUAL_CONTENT': 'Contenido sexual',
+          'OTHER': 'Otro motivo',
+        },
+      _ => reportReasons,
+    };
+
+/// Denunciar un video, un mensaje ('DIRECT_MESSAGE'), un LIVE ('LIVE') o un producto ('PRODUCT').
 Future<void> showReportSheet(BuildContext context, String id, {String targetType = 'VIDEO'}) async {
-  final video = targetType == 'VIDEO';
+  final what = switch (targetType) { 'DIRECT_MESSAGE' => 'este mensaje', 'LIVE' => 'este LIVE', 'PRODUCT' => 'este producto', _ => 'este video' };
+  final reasons = reportReasonsFor(targetType);
   final reason = await showModalBottomSheet<String>(
     context: context,
     showDragHandle: true,
+    isScrollControlled: true,
     builder: (c) => ListView(shrinkWrap: true, children: [
-      ListTile(title: Text(video ? '¿Por qué denuncias este video?' : '¿Por qué denuncias este mensaje?', style: const TextStyle(fontWeight: FontWeight.w700))),
-      for (final MapEntry(:key, :value) in reportReasons.entries)
-        if (video || key != 'COPYRIGHT') ListTile(title: Text(value), onTap: () => Navigator.pop(c, key)),
+      ListTile(title: Text('¿Por qué denuncias $what?', style: const TextStyle(fontWeight: FontWeight.w700))),
+      for (final MapEntry(:key, :value) in reasons.entries) ListTile(title: Text(value), onTap: () => Navigator.pop(c, key)),
     ]),
   );
   if (reason == null || !context.mounted) return;
-  await Navigator.of(context).push(MaterialPageRoute(builder: (_) => ReportScreen(videoId: id, reason: reason, targetType: targetType)));
+  await Navigator.of(context).push(MaterialPageRoute(builder: (_) => ReportScreen(videoId: id, reason: reason, targetType: targetType, title: reasons[reason])));
 }
 
 /// Confirmación de la denuncia. Derechos de autor exige los datos del titular (aviso de retiro).
 class ReportScreen extends StatefulWidget {
-  const ReportScreen({super.key, required this.videoId, required this.reason, this.targetType = 'VIDEO'});
+  const ReportScreen({super.key, required this.videoId, required this.reason, this.targetType = 'VIDEO', this.title});
   final String videoId, reason, targetType;
+  final String? title;
   @override
   State<ReportScreen> createState() => _ReportScreenState();
 }
@@ -2772,7 +2796,7 @@ class _ReportScreenState extends State<ReportScreen> with Busy {
   final _details = TextEditingController(), _name = TextEditingController(), _email = TextEditingController();
   final _work = TextEditingController(), _url = TextEditingController();
   bool _holder = false, _goodFaith = false;
-  bool get _copyright => widget.reason == 'COPYRIGHT';
+  bool get _copyright => widget.reason == 'COPYRIGHT' && widget.targetType == 'VIDEO'; // aviso formal del titular
 
   Future<void> _send() => run(() async {
         final messenger = ScaffoldMessenger.of(context), nav = Navigator.of(context);
@@ -2797,7 +2821,7 @@ class _ReportScreenState extends State<ReportScreen> with Busy {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: Text(reportReasons[widget.reason]!)),
+        appBar: AppBar(title: Text(widget.title ?? reportReasons[widget.reason]!)),
         body: ListView(padding: const EdgeInsets.all(24), children: [
           if (_copyright) ...[
             const Text('Solo el titular de los derechos o su representante puede presentar esta denuncia. '
@@ -2825,7 +2849,19 @@ class _ReportScreenState extends State<ReportScreen> with Busy {
               title: const Text('Declaro de buena fe que el uso no está autorizado y que la información es exacta'),
             ),
           ] else
-            TextField(controller: _details, maxLength: 1000, maxLines: 4, decoration: const InputDecoration(labelText: 'Detalles (opcional)')),
+            TextField(
+              controller: _details,
+              maxLength: 1000,
+              maxLines: 4,
+              decoration: InputDecoration(
+                labelText: 'Detalles (opcional)',
+                hintText: widget.reason == 'COPYRIGHT' && widget.targetType == 'LIVE'
+                    ? 'Ej.: suena «Gasolina» de fondo'
+                    : widget.reason == 'ILLEGAL_GOODS'
+                        ? 'Ej.: dice ser de una marca pero es réplica'
+                        : null,
+              ),
+            ),
           errorLine(context),
           const SizedBox(height: 16),
           submit('Enviar denuncia', _copyright && !(_holder && _goodFaith) ? null : _send),
