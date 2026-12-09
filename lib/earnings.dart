@@ -94,6 +94,8 @@ class _EarningsScreenState extends State<EarningsScreen> with Busy {
     final open = withdrawals.any((w) => w['status'] == 'REQUESTED');
     final available = m?['available'] as int? ?? 0, minPoints = m?['minPoints'] as int? ?? 7600;
     final missing = ((minPoints - available).clamp(0, minPoints) * 5 / 100).toStringAsFixed(2);
+    final readyAt = DateTime.tryParse('${account?['readyAt']}')?.toLocal();
+    final waiting = readyAt != null && readyAt.isAfter(DateTime.now());
     return Scaffold(
       appBar: AppBar(title: const Text('Mis ganancias')),
       body: RefreshIndicator(
@@ -109,10 +111,13 @@ class _EarningsScreenState extends State<EarningsScreen> with Busy {
             if (open)
               const Text('Tienes un retiro en revisión.', style: TextStyle(color: muted))
             else if (available < minPoints)
-              Text('El mínimo para retirar es S/ ${m['minSoles']}. Te faltan S/ $missing.', style: const TextStyle(color: muted)),
+              Text('El mínimo para retirar es S/ ${m['minSoles']}. Te faltan S/ $missing.', style: const TextStyle(color: muted))
+            else if (waiting)
+              Text('Por seguridad, podrás retirar desde el ${_date(readyAt.toIso8601String())} a las ${readyAt.hour}:${'${readyAt.minute}'.padLeft(2, '0')} '
+                  '(48 h después de registrar o cambiar tu cuenta).', style: const TextStyle(color: muted)),
             const SizedBox(height: 8),
             FilledButton(
-              onPressed: loading || account == null || open || available < minPoints ? null : _withdraw,
+              onPressed: loading || account == null || open || waiting || available < minPoints ? null : _withdraw,
               child: const Text('Retirar'),
             ),
             const Divider(height: 40),
@@ -157,7 +162,7 @@ class PayoutAccountScreen extends StatefulWidget {
 
 class _PayoutAccountScreenState extends State<PayoutAccountScreen> with Busy {
   late final _name = TextEditingController(text: (widget.me['account'] as Json?)?['fullName'] as String? ?? '');
-  final _dni = TextEditingController(), _cci = TextEditingController();
+  final _dni = TextEditingController(), _cci = TextEditingController(), _password = TextEditingController();
   late String? _bank = (widget.me['account'] as Json?)?['bank'] as String?;
   XFile? _selfie;
   bool _holder = false;
@@ -168,6 +173,7 @@ class _PayoutAccountScreenState extends State<PayoutAccountScreen> with Busy {
     _name.dispose();
     _dni.dispose();
     _cci.dispose();
+    _password.dispose();
     super.dispose();
   }
 
@@ -182,6 +188,7 @@ class _PayoutAccountScreenState extends State<PayoutAccountScreen> with Busy {
       _bank != null &&
       RegExp(r'^\d{20}$').hasMatch(_cci.text) &&
       _holder &&
+      _password.text.isNotEmpty &&
       (!_first || _selfie != null);
 
   Future<void> _save() => run(() async {
@@ -193,6 +200,7 @@ class _PayoutAccountScreenState extends State<PayoutAccountScreen> with Busy {
           'bank': _bank,
           'accountNumber': _cci.text,
           'holder': _holder,
+          'password': _password.text,
           'selfiePublicId': ?selfie,
         });
         nav.pop(true);
@@ -233,7 +241,7 @@ class _PayoutAccountScreenState extends State<PayoutAccountScreen> with Busy {
           decoration: const InputDecoration(labelText: 'Número de cuenta interbancario (CCI)', helperText: '20 dígitos. Lo ves en la app de tu banco, en el detalle de tu cuenta', helperMaxLines: 2),
         ),
         const SizedBox(height: 16),
-        Text(_first ? 'Selfie con tu DNI' : 'Selfie con tu DNI (opcional al cambiar)', style: display(16)),
+        Text(_first ? 'Selfie con tu DNI' : 'Selfie con tu DNI (nueva si cambias el nombre o el DNI)', style: display(16)),
         const Text('Sostén tu DNI junto a tu cara. Es privada: solo la ve el equipo de Tapza al pagarte.', style: TextStyle(color: muted, fontSize: 13)),
         const SizedBox(height: 8),
         Row(children: [
@@ -249,6 +257,13 @@ class _PayoutAccountScreenState extends State<PayoutAccountScreen> with Busy {
           contentPadding: EdgeInsets.zero,
           controlAffinity: ListTileControlAffinity.leading,
           title: const Text('La cuenta está a mi nombre'),
+        ),
+        TextField(
+          controller: _password,
+          onChanged: (_) => setState(() {}),
+          obscureText: true,
+          autofillHints: const [AutofillHints.password],
+          decoration: const InputDecoration(labelText: 'Tu contraseña de Tapza', helperText: 'Para que nadie más cambie a dónde te pagamos. Podrás retirar 48 h después', helperMaxLines: 2),
         ),
         errorLine(context),
         const SizedBox(height: 8),
@@ -347,6 +362,8 @@ class _AdminWithdrawalsScreenState extends State<AdminWithdrawalsScreen> with Bu
           // Señal de fraude: casi todo de una sola persona (p. ej. tarjeta robada → cómplice → retiro).
           Text('Regalos de ${g['senders']} persona(s); la que más regaló aportó el ${g['topSenderPercent']}%',
               style: TextStyle(color: (g['topSenderPercent'] as int) >= 70 ? danger : muted, fontWeight: FontWeight.w600)),
+          if ((w['sameBankOrDni'] as List?)?.isNotEmpty ?? false)
+            Text('Mismo CCI o DNI que cobra para: ${(w['sameBankOrDni'] as List).map((u) => '@$u').join(', ')}', style: const TextStyle(color: danger, fontWeight: FontWeight.w600)),
           if (!payable) Text('En espera hasta el ${_date(w['payableFrom'])}', style: const TextStyle(color: danger)),
           if (w['operationNumber'] != null) Text('Op. ${w['operationNumber']}'),
           if (w['note'] != null) Text('Motivo: ${w['note']}'),
