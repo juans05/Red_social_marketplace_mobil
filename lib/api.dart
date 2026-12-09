@@ -123,8 +123,10 @@ class ApiClient {
           bool commentsOff = false,
           bool hideLikes = false,
           bool hideShares = false,
+          bool muteAudio = false,
           List<String> productIds = const []}) async =>
       await request('POST', '/videos', body: {
+        'muteAudio': muteAudio,
         'publicId': publicId,
         'rightsConfirmed': true, // solo se llama tras marcar la declaración
         if (caption != null && caption.isNotEmpty) 'caption': caption,

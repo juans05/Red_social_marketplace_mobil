@@ -719,7 +719,28 @@ class _NewShortScreenState extends State<NewShortScreen> {
   bool _uploadFailed = false;
   String _audience = 'PUBLIC';
   bool _commentsOff = false, _hideLikes = false, _hideShares = false, _rights = false, _publishing = false;
+  bool? _muteAudio; // null = aún no respondió la pregunta de la música
   String? _error;
+
+  /// Pregunta si suena música ajena. Devuelve false si cerró sin responder.
+  Future<bool> _askMusic() async {
+    final mute = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        icon: const Icon(Icons.music_note_rounded, color: fucsiaDark),
+        title: const Text('¿Tu video tiene música?'),
+        content: const Text('Si suena una canción de otro artista, aunque sea de fondo, quítale el sonido para que no retiren tu video.\n\n'
+            'Se quita todo el audio, también tu voz.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('No tiene música ajena')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Quitar el sonido')),
+        ],
+      ),
+    );
+    if (mute == null || !mounted) return false;
+    setState(() => _muteAudio = mute);
+    return true;
+  }
   List<Json> _products = []; // etiquetados, en orden (solo vendedores)
   final _seller = hasRole(api.user.value, ['SELLER']);
 
@@ -744,6 +765,7 @@ class _NewShortScreenState extends State<NewShortScreen> {
       setState(() {});
     }).catchError((_) {});
     _begin();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _askMusic()); // mientras el video sube
   }
 
   @override
@@ -794,6 +816,7 @@ class _NewShortScreenState extends State<NewShortScreen> {
   }
 
   Future<void> _publish() async {
+    if (_muteAudio == null && !await _askMusic()) return; // cerró la pregunta sin responder
     if (_uploadFailed) _begin(); // reintenta la subida
     setState(() {
       _publishing = true;
@@ -807,6 +830,7 @@ class _NewShortScreenState extends State<NewShortScreen> {
           commentsOff: _commentsOff,
           hideLikes: _hideLikes,
           hideShares: _hideShares,
+          muteAudio: _muteAudio ?? false,
           productIds: [for (final p in _products) p['id'] as String]);
       shortPublished.value = v;
       if (!mounted) return;
@@ -884,6 +908,14 @@ class _NewShortScreenState extends State<NewShortScreen> {
               const SizedBox(height: 6),
               Text(s.$1, style: const TextStyle(color: muted, fontSize: 13)),
             ]),
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            secondary: const Icon(Icons.volume_off_rounded),
+            title: const Text('Quitar el sonido'),
+            subtitle: const Text('Si suena música de otros artistas. Se quita todo el audio, también tu voz', style: TextStyle(color: muted, fontSize: 13)),
+            value: _muteAudio ?? false,
+            onChanged: (v) => setState(() => _muteAudio = v),
           ),
           if (_seller) ...[
             const Divider(height: 32),
@@ -2665,6 +2697,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> with Busy {
           'COMMUNITY_PAYMENT_CULQI' => 'Recibiste un pago de membresía con tarjeta o Yape',
           'COMMUNITY_PAYMENT_APPROVED' => 'Aprobaron tu pago: ya tienes acceso a la comunidad por 30 días',
           'COMMUNITY_PAYMENT_REJECTED' => 'Rechazaron tu pago de membresía${p['reason'] == null ? '' : ': ${p['reason']}'}',
+          'VIDEO_MUTED' => 'Tu video se publicó sin sonido porque tenía música con derechos (${p['song']})',
           'STORE_VERIFICATION' when p['status'] == 'APPROVED' => '¡Tu tienda fue aprobada! Ya puedes hacer LIVE de venta',
           'STORE_VERIFICATION' => 'Tu tienda no fue aprobada para vender en vivo${p['reason'] == null ? '' : ': ${p['reason']}'}',
           'WITHDRAWAL' when p['status'] == 'PAID' => '¡Te pagamos S/ ${p['amount']}! Revisa tu cuenta bancaria',
