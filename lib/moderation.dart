@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'api.dart';
 import 'live.dart' show openLive;
+import 'earnings.dart' show AdminWithdrawalsScreen;
 import 'main.dart' show Busy;
 import 'social.dart';
 import 'theme.dart';
@@ -259,6 +260,13 @@ class _ModerationScreenState extends State<ModerationScreen> with Busy {
                 subtitle: const Text('Saldo de cada tienda y asignar minutos'),
                 trailing: const Icon(Icons.chevron_right_rounded),
                 onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AdminStoresScreen(minutes: true))),
+              ),
+              ListTile(
+                leading: const Icon(Icons.payments_outlined),
+                title: const Text('Retiros', style: TextStyle(fontWeight: FontWeight.w700)),
+                subtitle: const Text('Pagar las ganancias de quienes transmiten'),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AdminWithdrawalsScreen())),
               ),
               ListTile(
                 leading: const Icon(Icons.toll_outlined),

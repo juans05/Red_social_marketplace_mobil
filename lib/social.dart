@@ -12,6 +12,7 @@ import 'package:video_compress/video_compress.dart';
 import 'package:video_player/video_player.dart';
 import 'api.dart';
 import 'chat.dart';
+import 'earnings.dart' show EarningsScreen;
 import 'communities.dart';
 import 'live.dart';
 import 'main.dart' show Busy, openAuth, requireAccount;
@@ -2374,6 +2375,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ]),
       ('Tus herramientas', [
         (Icons.storefront_outlined, hasRole(widget.user, ['SELLER']) ? 'Mi tienda' : 'Vender en Tapza', 'Productos, pedidos y pagos', () => push(const SellerScreen())),
+        (Icons.payments_outlined, 'Mis ganancias', 'Regalos recibidos en tus LIVE y retiros', () => push(const EarningsScreen())),
         if (mod) (Icons.shield_outlined, 'Moderación', 'Videos, denuncias, tiendas y minutos', () => push(const ModerationScreen())),
       ]),
     ];
@@ -2482,7 +2484,8 @@ class _DeleteAccountDialogState extends State<_DeleteAccountDialog> {
         title: const Text('¿Eliminar tu cuenta?'),
         content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
           const Text('Se borra tu perfil, tus videos dejan de verse y se cierran tu tienda y tus comunidades. '
-              'Pierdes las monedas y puntos sin usar. No se puede deshacer.'),
+              'Pierdes las monedas sin usar. Si registraste tu cuenta bancaria en Mis ganancias, te pagamos todos tus puntos '
+              'aunque no lleguen al mínimo. No se puede deshacer.'),
           const SizedBox(height: 12),
           TextField(
             controller: _pass,
@@ -2664,6 +2667,8 @@ class _NotificationsScreenState extends State<NotificationsScreen> with Busy {
           'COMMUNITY_PAYMENT_REJECTED' => 'Rechazaron tu pago de membresía${p['reason'] == null ? '' : ': ${p['reason']}'}',
           'STORE_VERIFICATION' when p['status'] == 'APPROVED' => '¡Tu tienda fue aprobada! Ya puedes hacer LIVE de venta',
           'STORE_VERIFICATION' => 'Tu tienda no fue aprobada para vender en vivo${p['reason'] == null ? '' : ': ${p['reason']}'}',
+          'WITHDRAWAL' when p['status'] == 'PAID' => '¡Te pagamos S/ ${p['amount']}! Revisa tu cuenta bancaria',
+          'WITHDRAWAL' => 'Tu retiro de S/ ${p['amount']} fue rechazado${p['reason'] == null ? '' : ': ${p['reason']}'}. Los puntos volvieron a tu saldo',
           _ => 'Notificación',
         },
       'MODERATION' when p['decision'] == 'APPROVED' =>
