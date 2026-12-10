@@ -63,7 +63,7 @@ class _ShellState extends State<Shell> {
     WidgetsBinding.instance.addPostFrameCallback((_) => _recover());
   }
 
-  /// Android puede cerrar Tapza mientras la cámara del sistema está abierta (poca memoria u
+  /// Android puede cerrar Ventigo mientras la cámara del sistema está abierta (poca memoria u
   /// "No conservar actividades"): al volver la app arranca de cero. Se recupera lo que quedó a medias.
   Future<void> _recover() async {
     if (!mounted || await checkOpenLive(context)) return;
@@ -268,9 +268,9 @@ class _HomeScreenState extends State<HomeScreen> {
         centerTitle: false,
         titleSpacing: 16,
         title: Row(mainAxisSize: MainAxisSize.min, children: [
-          const TapzaMark(size: 30),
+          const VentigoMark(size: 30),
           const SizedBox(width: 8),
-          Text('tapza', style: display(24, weight: FontWeight.w800)),
+          const Wordmark(size: 24),
         ]),
         actions: [
           IconButton(tooltip: 'Crear', icon: const Icon(Icons.add_box_outlined, size: 26), onPressed: () => withAccount(context, 'para crear', () => showCreateSheet(context))),
@@ -326,7 +326,7 @@ class _HomeScreenState extends State<HomeScreen> {
               child: Padding(
                 padding: const EdgeInsets.all(24),
                 child: _loading
-                    ? const Center(child: TapzaLoader())
+                    ? const Center(child: VentigoLoader())
                     : _error != null
                         ? Column(children: [Text(_error!, textAlign: TextAlign.center, style: const TextStyle(color: muted)), TextButton(onPressed: _more, child: const Text('Reintentar'))])
                         : _videos.isEmpty
@@ -579,9 +579,9 @@ class GuestProfile extends StatelessWidget {
             child: SingleChildScrollView(
               padding: const EdgeInsets.all(28),
               child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                const Center(child: TapzaMark(size: 64)),
+                const Center(child: VentigoMark(size: 64)),
                 const SizedBox(height: 16),
-                Text('Tu perfil en Tapza', textAlign: TextAlign.center, style: display(26)),
+                Text('Tu perfil en Ventigo', textAlign: TextAlign.center, style: display(26)),
                 const SizedBox(height: 6),
                 const Text('Crea tu cuenta para seguir a quien te gusta, separar en los LIVE, unirte a comunidades y publicar tus shorts.',
                     textAlign: TextAlign.center, style: TextStyle(color: muted, height: 1.4)),
@@ -940,7 +940,7 @@ class _NewShortScreenState extends State<NewShortScreen> {
           ],
           const Divider(height: 32),
           Text('¿Quién puede verlo?', style: display(17)),
-          _audienceTile('PUBLIC', Icons.public_rounded, 'Público', 'Cualquier persona en Tapza'),
+          _audienceTile('PUBLIC', Icons.public_rounded, 'Público', 'Cualquier persona en Ventigo'),
           _audienceTile('FOLLOWERS', Icons.people_alt_rounded, 'Seguidores', 'Solo quienes te siguen'),
           _audienceTile('CLOSE_FRIENDS', Icons.star_rounded, 'Súper amigos', 'Solo tu lista de mejores amigos'),
           const Divider(height: 24),
@@ -1050,7 +1050,7 @@ class _ProductPickerState extends State<_ProductPicker> with Busy {
             ),
             Expanded(
               child: loading
-                  ? const Center(child: TapzaLoader())
+                  ? const Center(child: VentigoLoader())
                   : _all.isEmpty
                       ? Center(
                           child: Padding(
@@ -1202,7 +1202,7 @@ class _VideoPageState extends State<VideoPage> {
 
   Future<void> _share() async {
     final owner = widget.video['owner'] as Json;
-    await SharePlus.instance.share(ShareParams(text: 'Mira este short de @${owner['username']} en Tapza: ${videoLink('${widget.video['id']}')}'));
+    await SharePlus.instance.share(ShareParams(text: 'Mira este short de @${owner['username']} en Ventigo: ${videoLink('${widget.video['id']}')}'));
     try {
       final r = await api.request('POST', '/videos/${widget.video['id']}/share', auth: api.user.value != null) as Json;
       if (mounted) setState(() => _shares = r['shareCount'] as int?);
@@ -1496,7 +1496,7 @@ class _ShortScreenState extends State<ShortScreen> with Busy {
               ? VideoFeed(videos: [_video!])
               : Center(
                   child: loading
-                      ? const TapzaLoader()
+                      ? const VentigoLoader()
                       : Padding(
                           padding: const EdgeInsets.all(24),
                           child: Text(error ?? 'Este short no está disponible', textAlign: TextAlign.center, style: const TextStyle(color: muted)),
@@ -1760,7 +1760,7 @@ class _ProfileScreenState extends State<ProfileScreen> with Busy {
           ),
       ]),
       body: p == null
-          ? Center(child: loading ? const TapzaLoader() : errorLine(context))
+          ? Center(child: loading ? const VentigoLoader() : errorLine(context))
           : RefreshIndicator(
               onRefresh: _load,
               child: ListView(children: [
@@ -1785,7 +1785,7 @@ class _ProfileScreenState extends State<ProfileScreen> with Busy {
                         Expanded(
                           child: OutlinedButton.icon(
                             style: _compactButton,
-                            onPressed: () => openWhatsApp(context, (p['store'] as Json)['whatsappNumber'] as String, 'Hola, te vi en Tapza 👋'),
+                            onPressed: () => openWhatsApp(context, (p['store'] as Json)['whatsappNumber'] as String, 'Hola, te vi en Ventigo 👋'),
                             icon: const Icon(Icons.call_outlined, size: 20),
                             label: const Text('WhatsApp'),
                           ),
@@ -1987,7 +1987,7 @@ class _FollowListState extends State<_FollowList> with Busy, AutomaticKeepAliveC
             onTap: () => openProfile(context, '${u['username']}'),
           ),
         if (loading)
-          const Padding(padding: EdgeInsets.all(24), child: Center(child: TapzaLoader()))
+          const Padding(padding: EdgeInsets.all(24), child: Center(child: VentigoLoader()))
         else if (_items.isEmpty && error == null)
           Padding(
             padding: const EdgeInsets.all(32),
@@ -2273,7 +2273,7 @@ class _MyProfileScreenState extends State<MyProfileScreen> with Busy {
                   child: Row(children: [
                     Expanded(
                       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Text(seller ? 'Mi tienda' : 'Vender en Tapza', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                        Text(seller ? 'Mi tienda' : 'Vender en Ventigo', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
                         const SizedBox(height: 2),
                         Text(
                           !seller ? 'Abre tu tienda y vende siempre o en vivo' : _toConfirm > 0 ? '$_toConfirm ${_toConfirm == 1 ? 'pago' : 'pagos'} por confirmar' : '$views vistas en tus videos publicados',
@@ -2394,7 +2394,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           widget.onEditProfile();
         }),
       ]),
-      ('Cómo usas Tapza', [
+      ('Cómo usas Ventigo', [
         (Icons.stars_rounded, 'Amigos y súper amigos', 'Quienes se siguen mutuamente contigo', () => push(const FriendsScreen())),
         (Icons.block_rounded, 'Bloqueados y silenciados', null, () => push(const BlocksScreen())),
       ]),
@@ -2406,7 +2406,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         (Icons.menu_book_outlined, 'Libro de Reclamaciones', 'Registra un reclamo o una queja', () => openLegal(context, 'reclamaciones')),
       ]),
       ('Tus herramientas', [
-        (Icons.storefront_outlined, hasRole(widget.user, ['SELLER']) ? 'Mi tienda' : 'Vender en Tapza', 'Productos, pedidos y pagos', () => push(const SellerScreen())),
+        (Icons.storefront_outlined, hasRole(widget.user, ['SELLER']) ? 'Mi tienda' : 'Vender en Ventigo', 'Productos, pedidos y pagos', () => push(const SellerScreen())),
         (Icons.payments_outlined, 'Mis ganancias', 'Regalos recibidos en tus LIVE y retiros', () => push(const EarningsScreen())),
         if (mod) (Icons.shield_outlined, 'Moderación', 'Videos, denuncias, tiendas y minutos', () => push(const ModerationScreen())),
       ]),
@@ -2619,7 +2619,7 @@ class _FriendsScreenState extends State<FriendsScreen> with Busy {
               ),
             ]),
           ),
-          if (list == null && loading) const Padding(padding: EdgeInsets.all(32), child: Center(child: TapzaLoader())),
+          if (list == null && loading) const Padding(padding: EdgeInsets.all(32), child: Center(child: VentigoLoader())),
           Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: errorLine(context)),
           if (list != null && list.isEmpty)
             const Padding(
@@ -2717,7 +2717,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> with Busy {
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(title: const Text('Notificaciones')),
         body: loading
-            ? const Center(child: TapzaLoader())
+            ? const Center(child: VentigoLoader())
             : ListView(children: [
                 errorLine(context),
                 if (_items.isEmpty) const Padding(padding: EdgeInsets.all(32), child: Text('Sin notificaciones', textAlign: TextAlign.center)),
@@ -3097,7 +3097,7 @@ class _StoreProductsState extends State<StoreProducts> with Busy {
   @override
   Widget build(BuildContext context) {
     final items = _items;
-    if (items == null) return Padding(padding: const EdgeInsets.all(32), child: Center(child: loading ? const TapzaLoader(size: 40) : errorLine(context)));
+    if (items == null) return Padding(padding: const EdgeInsets.all(32), child: Center(child: loading ? const VentigoLoader(size: 40) : errorLine(context)));
     final open = widget.mine
         ? () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SellerScreen()))
         : () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => StoreScreen(slug: widget.store['slug'] as String)));
@@ -3168,7 +3168,7 @@ Future<void> showShareProfile(BuildContext context, Json profile) {
           Row(children: [
             Expanded(
               child: FilledButton.icon(
-                onPressed: () => SharePlus.instance.share(ShareParams(text: 'Sígueme en Tapza: $link')),
+                onPressed: () => SharePlus.instance.share(ShareParams(text: 'Sígueme en Ventigo: $link')),
                 icon: const Icon(Icons.ios_share_rounded),
                 label: const Text('Compartir'),
               ),

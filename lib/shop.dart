@@ -368,7 +368,7 @@ class _HoldsScreenState extends State<HoldsScreen> with Busy {
           child: ListView(padding: const EdgeInsets.fromLTRB(16, 12, 16, 24), children: [
             const Text('Lo que separas se reserva 30 minutos. Pagas a cada tienda directo por Yape o Plin.', style: TextStyle(color: muted)),
             errorLine(context),
-            if (loading && _groups.isEmpty) const Padding(padding: EdgeInsets.all(32), child: Center(child: TapzaLoader())),
+            if (loading && _groups.isEmpty) const Padding(padding: EdgeInsets.all(32), child: Center(child: VentigoLoader())),
             if (!loading && _groups.isEmpty)
               const Padding(
                 padding: EdgeInsets.symmetric(vertical: 48),
@@ -415,7 +415,7 @@ class _HoldsScreenState extends State<HoldsScreen> with Busy {
             OutlinedButton.icon(
               icon: const Icon(Icons.chat, color: whatsapp),
               label: const Text('Coordinar el pago por WhatsApp'),
-              onPressed: () => openWhatsApp(context, store['whatsappNumber'] as String?, 'Hola, separé productos de tu tienda en Tapza y quiero pagar.'),
+              onPressed: () => openWhatsApp(context, store['whatsappNumber'] as String?, 'Hola, separé productos de tu tienda en Ventigo y quiero pagar.'),
             ),
         ]),
       ),
@@ -467,7 +467,7 @@ Widget _row(String label, String value, {bool big = false, Color color = ink}) =
 
 // ======================= Pago =======================
 
-/// Crea el pedido (una vez, con clave de idempotencia) y guía el pago fuera de Tapza:
+/// Crea el pedido (una vez, con clave de idempotencia) y guía el pago fuera de Ventigo:
 /// copiar el número de la tienda, pagar en Yape/Plin y subir la captura.
 class PaymentScreen extends StatefulWidget {
   const PaymentScreen({super.key, this.storeId, this.method, this.preview, this.orderId, this.delivery});
@@ -515,7 +515,7 @@ class _PaymentScreenState extends State<PaymentScreen> with Busy {
         body: o == null
             ? Center(
                 child: loading
-                    ? const Column(mainAxisSize: MainAxisSize.min, children: [TapzaLoader(), SizedBox(height: 12), Text('Preparando tu pedido…', style: TextStyle(color: muted))])
+                    ? const Column(mainAxisSize: MainAxisSize.min, children: [VentigoLoader(), SizedBox(height: 12), Text('Preparando tu pedido…', style: TextStyle(color: muted))])
                     : Padding(padding: const EdgeInsets.all(24), child: errorLine(context)),
               )
             : o['status'] == 'PENDING_PAYMENT'
@@ -537,7 +537,7 @@ class _PaymentScreenState extends State<PaymentScreen> with Busy {
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14), border: Border.all(color: line)),
         child: const Text(
-          'El pago se hace fuera de Tapza, directo a la tienda. Tapza no recibe ni guarda tu dinero. '
+          'El pago se hace fuera de Ventigo, directo a la tienda. Ventigo no recibe ni guarda tu dinero. '
           'La tienda confirma tu pedido cuando revisa tu comprobante.',
           style: TextStyle(fontSize: 13, color: muted, height: 1.4),
         ),
@@ -604,7 +604,7 @@ class _OrderDetailState extends State<OrderDetail> {
       'PAID' => ('¡Pago confirmado!', o['deliveryMethod'] == null ? 'Coordina la entrega con la tienda por WhatsApp.' : 'La tienda preparará tu pedido.'),
       'PROCESSING' => ('Preparando tu pedido', 'Te avisaremos cuando ${pickup ? 'esté listo para recoger' : 'salga'}.'),
       'SHIPPED' => (pickup ? 'Listo para recoger' : 'Tu pedido va en camino', pickup ? 'Acércate a recogerlo.' : 'Pronto llegará a tu dirección.'),
-      'FULFILLED' => ('Pedido entregado', 'Gracias por comprar en Tapza. Califica lo que compraste.'),
+      'FULFILLED' => ('Pedido entregado', 'Gracias por comprar en Ventigo. Califica lo que compraste.'),
       'CANCELLED' => ('Pedido cancelado', 'Los productos volvieron a la tienda.'),
       _ => ('Falta pagar', 'Sube el comprobante para que la tienda confirme tu pedido.'),
     };
@@ -653,7 +653,7 @@ class _OrderDetailState extends State<OrderDetail> {
           style: FilledButton.styleFrom(backgroundColor: whatsapp),
           icon: const Icon(Icons.chat),
           label: const Text('Escribir a la tienda'),
-          onPressed: () => openWhatsApp(context, store['whatsappNumber'] as String, 'Hola, te escribo por mi pedido de Tapza (${(o['id'] as String).substring(0, 8)}).'),
+          onPressed: () => openWhatsApp(context, store['whatsappNumber'] as String, 'Hola, te escribo por mi pedido de Ventigo (${(o['id'] as String).substring(0, 8)}).'),
         ),
     ]);
   }
@@ -930,7 +930,7 @@ class _StoreScreenState extends State<StoreScreen> with Busy {
               ),
       ),
       body: s == null
-          ? Center(child: loading ? const TapzaLoader() : errorLine(context))
+          ? Center(child: loading ? const VentigoLoader() : errorLine(context))
           : CustomScrollView(slivers: [
               SliverToBoxAdapter(
                 child: Padding(
@@ -940,7 +940,7 @@ class _StoreScreenState extends State<StoreScreen> with Busy {
                     const SizedBox(width: 12),
                     Expanded(child: Text('${s['description'] ?? '@${(s['owner'] as Json)['username']}'}', style: const TextStyle(color: muted))),
                     if (s['whatsappNumber'] != null)
-                      IconButton(tooltip: 'WhatsApp de la tienda', icon: const Icon(Icons.chat, color: whatsapp), onPressed: () => openWhatsApp(context, s['whatsappNumber'] as String, 'Hola, vi tu tienda en Tapza')),
+                      IconButton(tooltip: 'WhatsApp de la tienda', icon: const Icon(Icons.chat, color: whatsapp), onPressed: () => openWhatsApp(context, s['whatsappNumber'] as String, 'Hola, vi tu tienda en Ventigo')),
                   ]),
                 ),
               ),
@@ -1066,7 +1066,7 @@ class _SellerScreenState extends State<SellerScreen> with Busy {
               onPressed: () => _editProduct(),
             ),
       body: !_loaded
-          ? Center(child: loading ? const TapzaLoader() : errorLine(context))
+          ? Center(child: loading ? const VentigoLoader() : errorLine(context))
           : s == null
               ? ListView(padding: const EdgeInsets.all(24), children: [
                   Text('Vende en vivo', style: display(28)),
@@ -1262,7 +1262,7 @@ class _StoreOrdersScreenState extends State<StoreOrdersScreen> with Busy {
 }
 
 /// Documentos para que el equipo verifique la tienda: selfie con DNI, fotos del negocio y RUC (opcional).
-/// Son privados: solo los ve el equipo de Tapza.
+/// Son privados: solo los ve el equipo de Ventigo.
 class StoreDocumentsScreen extends StatefulWidget {
   const StoreDocumentsScreen({super.key, required this.store});
   final Json store;
@@ -1336,7 +1336,7 @@ class _StoreDocumentsScreenState extends State<StoreDocumentsScreen> with Busy {
     return Scaffold(
       appBar: AppBar(title: const Text('Verificar mi tienda')),
       body: ListView(padding: const EdgeInsets.fromLTRB(20, 8, 20, 24), children: [
-        const Text('Con esto comprobamos que tu tienda es real antes de que vendas en LIVE. Tus documentos son privados: solo los ve el equipo de Tapza.',
+        const Text('Con esto comprobamos que tu tienda es real antes de que vendas en LIVE. Tus documentos son privados: solo los ve el equipo de Ventigo.',
             style: TextStyle(color: muted, height: 1.4)),
         if (already)
           const Padding(
@@ -1429,7 +1429,7 @@ class _StoreFormState extends State<StoreForm> with Busy {
           TextField(controller: _desc, maxLength: 300, maxLines: 2, decoration: const InputDecoration(labelText: 'Qué vendes (opcional)')),
           const SizedBox(height: 8),
           const Text('Cómo te pagan', style: TextStyle(fontWeight: FontWeight.w700)),
-          const Text('El dinero va directo a tu cuenta. Tapza no cobra por ti.', style: TextStyle(color: muted, fontSize: 13)),
+          const Text('El dinero va directo a tu cuenta. Ventigo no cobra por ti.', style: TextStyle(color: muted, fontSize: 13)),
           const SizedBox(height: 12),
           TextField(controller: _yape, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Celular de Yape')),
           const SizedBox(height: 12),

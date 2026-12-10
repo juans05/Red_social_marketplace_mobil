@@ -39,7 +39,7 @@ class ApiClient {
   void Function()? onAccountRequired;
   Future<void>? _refreshing;
 
-  /// Mirar sin cuenta exige confirmar una vez que se tiene 18 años (Tapza es solo para mayores).
+  /// Mirar sin cuenta exige confirmar una vez que se tiene 18 años (Ventigo es solo para mayores).
   final adult = ValueNotifier(false);
   Future<void> confirmAdult() async {
     adult.value = true;

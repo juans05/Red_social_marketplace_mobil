@@ -5,7 +5,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
-// Paleta "Fucsia fiesta" de Tapza (lienzo de marca, 2026-12-05): blanco, tinta y fucsia para EN VIVO y Separar.
+// Paleta "Fucsia fiesta" de Ventigo (lienzo de marca, 2026-12-05): blanco, tinta y fucsia para EN VIVO y Separar.
 const paper = Color(0xFFFFFFFF); // fondo
 const ink = Color(0xFF17121C); // texto y botones principales
 const muted = Color(0xFF6A6170); // texto secundario (5.9:1 sobre blanco)
@@ -255,35 +255,42 @@ Widget netImage(String url, {double? decodeWidth, double? height, BoxFit? fit, W
   );
 }
 
-/// Símbolo de Tapza ("Toque"): la yema del dedo y tres destellos, como un toque en la pantalla.
-/// Ícono de app: cuadro fucsia, punto blanco y destellos amarillos.
-class TapzaMark extends StatelessWidget {
-  const TapzaMark({super.key, this.size = 64});
+/// Símbolo de Ventigo (logo A «V de venta»): una V gruesa que también es un check, y el punto amarillo del EN VIVO.
+/// Va suelto, sin cuadro, junto a la palabra «ventigo».
+class VentigoMark extends StatelessWidget {
+  const VentigoMark({super.key, this.size = 64});
   final double size;
   @override
   Widget build(BuildContext context) => Semantics(
-        label: 'Tapza',
+        label: 'Ventigo',
         image: true,
-        child: Container(
-          width: size,
-          height: size,
-          decoration: BoxDecoration(color: fucsia, borderRadius: BorderRadius.circular(size * 0.25)),
-          child: CustomPaint(painter: TapzaMarkPainter(dot: Colors.white, ray: amarillo, scale: 0.85)),
-        ),
+        child: SizedBox.square(dimension: size, child: CustomPaint(painter: VentigoMarkPainter(v: fucsia, dot: amarillo))),
       );
 }
 
-/// Carga con la marca: el punto se hunde como un toque y salen los destellos, en bucle.
+/// Palabra «ventigo»: «venti» en tinta y «go» en fucsia oscuro.
+class Wordmark extends StatelessWidget {
+  const Wordmark({super.key, this.size = 24});
+  final double size;
+  @override
+  Widget build(BuildContext context) => Text.rich(
+        TextSpan(text: 'venti', children: [TextSpan(text: 'go', style: TextStyle(color: fucsiaDark))]),
+        style: display(size, weight: FontWeight.w800).copyWith(letterSpacing: -size * 0.04),
+        semanticsLabel: 'Ventigo',
+      );
+}
+
+/// Carga con la marca: la V se dibuja de un trazo y el punto late, en bucle.
 /// Con "reducir movimiento" activado en el teléfono se muestra quieto.
-class TapzaLoader extends StatefulWidget {
-  const TapzaLoader({super.key, this.size = 56, this.color = fucsia});
+class VentigoLoader extends StatefulWidget {
+  const VentigoLoader({super.key, this.size = 56, this.color = fucsia});
   final double size;
   final Color color;
   @override
-  State<TapzaLoader> createState() => _TapzaLoaderState();
+  State<VentigoLoader> createState() => _VentigoLoaderState();
 }
 
-class _TapzaLoaderState extends State<TapzaLoader> with SingleTickerProviderStateMixin {
+class _VentigoLoaderState extends State<VentigoLoader> with SingleTickerProviderStateMixin {
   late final _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1200))..repeat();
 
   @override
@@ -301,39 +308,44 @@ class _TapzaLoaderState extends State<TapzaLoader> with SingleTickerProviderStat
         dimension: widget.size,
         child: AnimatedBuilder(
           animation: _c,
-          builder: (_, _) => CustomPaint(painter: TapzaMarkPainter(dot: widget.color, ray: widget.color, t: still ? null : _c.value)),
+          builder: (_, _) => CustomPaint(painter: VentigoMarkPainter(v: widget.color, dot: widget.color == fucsia ? amarillo : widget.color, t: still ? null : _c.value)),
         ),
       ),
     );
   }
 }
 
-/// Dibujo del símbolo en una grilla de 120 × 120. [t] (0 a 1) anima el toque; null = quieto.
-class TapzaMarkPainter extends CustomPainter {
-  TapzaMarkPainter({required this.dot, required this.ray, this.scale = 1, this.t});
-  final Color dot, ray;
-  final double scale;
+/// Dibujo del símbolo en una grilla de 100 × 100 (igual que logo.svg de la web). [t] (0 a 1) anima; null = quieto.
+class VentigoMarkPainter extends CustomPainter {
+  VentigoMarkPainter({required this.v, required this.dot, this.t});
+  final Color v, dot;
   final double? t;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final u = size.width / 120 * scale, o = (size.width - 120 * u) / 2, t = this.t;
-    final center = Offset(o + 76 * u, o + 76 * u);
-    // 0 a 0.4: el punto se hunde y vuelve. Luego cada destello aparece y se apaga, uno tras otro.
-    final press = t == null ? 1.0 : 1 - 0.18 * math.sin((t / 0.4).clamp(0.0, 1.0) * math.pi);
-    canvas.drawCircle(center, 18 * u * press, Paint()..color = dot);
-    final paint = Paint()
-      ..strokeWidth = 9 * u
-      ..strokeCap = StrokeCap.round;
-    for (var i = 0; i < 3; i++) {
-      final k = t == null ? 1.0 : (1 - (t - 0.35 - 0.12 * i).abs() / 0.3).clamp(0.0, 1.0);
-      if (k == 0) continue;
-      final a = math.pi * (1 + i / 4), d = Offset(math.cos(a), math.sin(a)); // izquierda, arriba-izquierda, arriba
-      final push = t == null ? 0.0 : (1 - k) * 6; // al apagarse se aleja un poco
-      canvas.drawLine(center + d * (30 + push) * u, center + d * (46 + push) * u, paint..color = ray.withValues(alpha: k));
+    final u = size.width / 100, t = this.t;
+    final path = Path()
+      ..moveTo(14 * u, 30 * u)
+      ..lineTo(44 * u, 82 * u)
+      ..lineTo(74 * u, 30 * u);
+    final pen = Paint()
+      ..color = v
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 18 * u
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    // 0 a 0.6: la V se dibuja; 0.6 a 1: queda completa y el punto late.
+    final drawn = t == null ? 1.0 : Curves.easeOut.transform((t / 0.6).clamp(0.0, 1.0));
+    if (drawn >= 1) {
+      canvas.drawPath(path, pen);
+    } else if (drawn > 0) {
+      final m = path.computeMetrics().first;
+      canvas.drawPath(m.extractPath(0, m.length * drawn), pen);
     }
+    final beat = t == null || t < 0.6 ? 1.0 : 1 + 0.25 * math.sin((t - 0.6) / 0.4 * math.pi);
+    canvas.drawCircle(Offset(84 * u, 18 * u), 10 * u * beat, Paint()..color = dot);
   }
 
   @override
-  bool shouldRepaint(TapzaMarkPainter old) => old.t != t || old.dot != dot || old.ray != ray;
+  bool shouldRepaint(VentigoMarkPainter old) => old.t != t || old.v != v || old.dot != dot;
 }

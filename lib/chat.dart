@@ -139,7 +139,7 @@ class _ChatsScreenState extends State<ChatsScreen> with Busy {
       body: RefreshIndicator(
         onRefresh: _load,
         child: ListView(children: [
-          if (chats == null && loading) const Padding(padding: EdgeInsets.all(40), child: Center(child: TapzaLoader())),
+          if (chats == null && loading) const Padding(padding: EdgeInsets.all(40), child: Center(child: VentigoLoader())),
           Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: errorLine(context)),
           if (chats != null && chats.isEmpty)
             Padding(
@@ -241,7 +241,7 @@ class _FriendPickerState extends State<_FriendPicker> {
               ),
             ),
           ),
-          if (list == null) const Padding(padding: EdgeInsets.all(24), child: TapzaLoader()),
+          if (list == null) const Padding(padding: EdgeInsets.all(24), child: VentigoLoader()),
           if (list != null && list.isEmpty)
             Padding(
               padding: const EdgeInsets.all(24),
@@ -397,7 +397,7 @@ class _ChatScreenState extends State<ChatScreen> {
       body: Column(children: [
         Expanded(
           child: !_loaded
-              ? Center(child: _error == null ? const TapzaLoader() : Text(_error!, style: const TextStyle(color: muted)))
+              ? Center(child: _error == null ? const VentigoLoader() : Text(_error!, style: const TextStyle(color: muted)))
               : _items.isEmpty
                   ? Center(
                       child: Padding(
@@ -407,7 +407,7 @@ class _ChatScreenState extends State<ChatScreen> {
                           const SizedBox(height: 12),
                           Text('${o['displayName']}', style: display(20)),
                           const SizedBox(height: 4),
-                          const Text('Son amigos en Tapza. ¡Salúdale!', style: TextStyle(color: muted)),
+                          const Text('Son amigos en Ventigo. ¡Salúdale!', style: TextStyle(color: muted)),
                         ]),
                       ),
                     )

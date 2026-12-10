@@ -266,7 +266,7 @@ class _CommunityScreenState extends State<CommunityScreen> with Busy {
   @override
   Widget build(BuildContext context) {
     final c = _c;
-    if (c == null) return Scaffold(appBar: AppBar(), body: Center(child: loading ? const TapzaLoader() : errorLine(context)));
+    if (c == null) return Scaffold(appBar: AppBar(), body: Center(child: loading ? const VentigoLoader() : errorLine(context)));
     final me = c['me'] as Json?;
     final staff = me != null && me['role'] != 'MEMBER';
     final inside = me != null && me['active'] != false; // miembro con acceso vigente
@@ -818,7 +818,7 @@ class _CourseScreenState extends State<CourseScreen> with Busy {
         if (widget.staff) IconButton(tooltip: 'Agregar lección', icon: const Icon(Icons.add), onPressed: _addLesson),
       ]),
       body: c == null
-          ? Center(child: loading ? const TapzaLoader() : errorLine(context))
+          ? Center(child: loading ? const VentigoLoader() : errorLine(context))
           : ListView(padding: const EdgeInsets.all(16), children: [
               if (lesson?['video'] != null)
                 ClipRRect(
@@ -830,7 +830,7 @@ class _CourseScreenState extends State<CourseScreen> with Busy {
                               VideoPlayer(p),
                               if (!p.value.isPlaying) const Center(child: Icon(Icons.play_circle_fill, size: 64, color: Colors.white70)),
                             ]))
-                        : const ColoredBox(color: ink, child: Center(child: TapzaLoader())),
+                        : const ColoredBox(color: ink, child: Center(child: VentigoLoader())),
                   ),
                 ),
               if (lesson != null) ...[
@@ -1104,7 +1104,7 @@ class _MembershipScreenState extends State<MembershipScreen> with Busy {
               ),
             ],
             const SizedBox(height: 8),
-            const Text('Tapza cobra una comisión del 5% por cada pago hecho en la app.', style: TextStyle(color: muted, fontSize: 12)),
+            const Text('Ventigo cobra una comisión del 5% por cada pago hecho en la app.', style: TextStyle(color: muted, fontSize: 12)),
           ] else
             _Info('Cualquiera puede unirse con un toque.'),
           errorLine(context),

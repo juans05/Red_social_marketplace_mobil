@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Pantalla mientras abre la app: fondo blanco con el ícono de Tapza al centro. -->
+<!-- Pantalla mientras abre la app: fondo blanco con el ícono de Ventigo al centro. -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:drawable="@android:color/white" />
     <item>

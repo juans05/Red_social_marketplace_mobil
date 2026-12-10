@@ -242,7 +242,7 @@ class _PayoutAccountScreenState extends State<PayoutAccountScreen> with Busy {
         ),
         const SizedBox(height: 16),
         Text(_first ? 'Selfie con tu DNI' : 'Selfie con tu DNI (nueva si cambias el nombre o el DNI)', style: display(16)),
-        const Text('Sostén tu DNI junto a tu cara. Es privada: solo la ve el equipo de Tapza al pagarte.', style: TextStyle(color: muted, fontSize: 13)),
+        const Text('Sostén tu DNI junto a tu cara. Es privada: solo la ve el equipo de Ventigo al pagarte.', style: TextStyle(color: muted, fontSize: 13)),
         const SizedBox(height: 8),
         Row(children: [
           if (_selfie != null) ...[
@@ -263,7 +263,7 @@ class _PayoutAccountScreenState extends State<PayoutAccountScreen> with Busy {
           onChanged: (_) => setState(() {}),
           obscureText: true,
           autofillHints: const [AutofillHints.password],
-          decoration: const InputDecoration(labelText: 'Tu contraseña de Tapza', helperText: 'Para que nadie más cambie a dónde te pagamos. Podrás retirar 48 h después', helperMaxLines: 2),
+          decoration: const InputDecoration(labelText: 'Tu contraseña de Ventigo', helperText: 'Para que nadie más cambie a dónde te pagamos. Podrás retirar 48 h después', helperMaxLines: 2),
         ),
         errorLine(context),
         const SizedBox(height: 8),

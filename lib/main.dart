@@ -75,7 +75,7 @@ class MainApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => MaterialApp(
-        title: 'Tapza',
+        title: 'Ventigo',
         navigatorKey: navigatorKey,
         theme: buildTheme(Brightness.light),
         // Calendario, menús de copiar/pegar y demás textos del sistema en español.
@@ -276,9 +276,9 @@ class _AuthScreenState extends State<AuthScreen> with Busy {
               key: _form,
               autovalidateMode: AutovalidateMode.onUserInteraction,
               child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                const Center(child: TapzaMark(size: 72)),
+                const Center(child: VentigoMark(size: 72)),
                 const SizedBox(height: 8),
-                Text('tapza', textAlign: TextAlign.center, style: display(44, weight: FontWeight.w800)),
+                const Center(child: Wordmark(size: 44)),
                 const Text('Videos, comunidades y compras en vivo', textAlign: TextAlign.center, style: TextStyle(color: muted)),
                 const SizedBox(height: 24),
                 if (_register) ...[
@@ -313,7 +313,7 @@ class _AuthScreenState extends State<AuthScreen> with Busy {
                       decoration: const InputDecoration(
                           labelText: 'Fecha de nacimiento',
                           suffixIcon: Icon(Icons.calendar_month_rounded),
-                          helperText: 'Tapza es solo para mayores de 18'),
+                          helperText: 'Ventigo es solo para mayores de 18'),
                       validator: (_) => _birthDate == null ? 'Elige tu fecha de nacimiento' : null),
                   const SizedBox(height: 12),
                 ],
@@ -377,7 +377,7 @@ class _AuthScreenState extends State<AuthScreen> with Busy {
       );
 }
 
-/// Primera vez sin cuenta: Tapza es solo para mayores de 18.
+/// Primera vez sin cuenta: Ventigo es solo para mayores de 18.
 class AgeGateScreen extends StatefulWidget {
   const AgeGateScreen({super.key});
   @override
@@ -393,14 +393,14 @@ class _AgeGateScreenState extends State<AgeGateScreen> {
           child: Padding(
             padding: const EdgeInsets.all(24),
             child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              const Center(child: TapzaMark(size: 72)),
+              const Center(child: VentigoMark(size: 72)),
               const SizedBox(height: 16),
               Text(_minor ? 'Lo sentimos' : 'Solo para mayores de 18', textAlign: TextAlign.center, style: display(28)),
               const SizedBox(height: 8),
               Text(
                   _minor
-                      ? 'Tapza es solo para personas mayores de 18 años.'
-                      : 'Tapza es solo para personas mayores de edad. ¿Tienes 18 años o más?',
+                      ? 'Ventigo es solo para personas mayores de 18 años.'
+                      : 'Ventigo es solo para personas mayores de edad. ¿Tienes 18 años o más?',
                   textAlign: TextAlign.center,
                   style: const TextStyle(color: muted)),
               if (!_minor) ...[
