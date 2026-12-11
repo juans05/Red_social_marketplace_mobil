@@ -366,7 +366,7 @@ class _HoldsScreenState extends State<HoldsScreen> with Busy {
         body: RefreshIndicator(
           onRefresh: _load,
           child: ListView(padding: const EdgeInsets.fromLTRB(16, 12, 16, 24), children: [
-            const Text('Lo que separas se reserva 30 minutos. Pagas a cada tienda directo por Yape o Plin.', style: TextStyle(color: muted)),
+            const Text('Cada separado se guarda el tiempo que ves abajo. Pagas a cada tienda directo por Yape o Plin.', style: TextStyle(color: muted)),
             errorLine(context),
             if (loading && _groups.isEmpty) const Padding(padding: EdgeInsets.all(32), child: Center(child: VentigoLoader())),
             if (!loading && _groups.isEmpty)
@@ -377,7 +377,7 @@ class _HoldsScreenState extends State<HoldsScreen> with Busy {
                   SizedBox(height: 12),
                   Text('Aún no separas nada', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.w700)),
                   SizedBox(height: 4),
-                  Text('Lo que separes en un LIVE o en la Tienda aparece aquí por 30 min.', textAlign: TextAlign.center, style: TextStyle(color: muted)),
+                  Text('Lo que separes en un LIVE o en la Tienda aparece aquí hasta que venza.', textAlign: TextAlign.center, style: TextStyle(color: muted)),
                 ]),
               ),
             for (final g in _groups) _group(g),
@@ -732,16 +732,24 @@ void openBag(BuildContext context, {bool orders = false}) => Navigator.of(contex
 // ======================= Separar (elegir talla) =======================
 
 /// Hoja de producto con talla y botón Separar. Desde un LIVE pasa [liveId] para aplicar la oferta.
-Future<bool> showHoldSheet(BuildContext context, Json product, {String? liveId, Json? offer}) async {
-  final ok = await showModalBottomSheet<bool>(context: context, isScrollControlled: true, builder: (_) => _HoldSheet(product: product, liveId: liveId, offer: offer));
+/// Tiempos que la tienda puede elegir para guardar lo separado en su LIVE (el backend acepta solo estos).
+const holdChoices = [10, 15, 30, 60, 120, 1440];
+
+/// «30 min», «1 h», «24 h».
+String holdTime(int minutes) => minutes < 60 ? '$minutes min' : '${minutes ~/ 60} h';
+
+/// [minutes]: cuánto se guarda lo separado (en un LIVE lo elige la tienda; fuera, 30 min).
+Future<bool> showHoldSheet(BuildContext context, Json product, {String? liveId, Json? offer, int minutes = 30}) async {
+  final ok = await showModalBottomSheet<bool>(context: context, isScrollControlled: true, builder: (_) => _HoldSheet(product: product, liveId: liveId, offer: offer, minutes: minutes));
   return ok == true;
 }
 
 class _HoldSheet extends StatefulWidget {
-  const _HoldSheet({required this.product, this.liveId, this.offer});
+  const _HoldSheet({required this.product, this.liveId, this.offer, this.minutes = 30});
   final Json product;
   final String? liveId;
   final Json? offer;
+  final int minutes;
   @override
   State<_HoldSheet> createState() => _HoldSheetState();
 }
@@ -771,7 +779,7 @@ class _HoldSheetState extends State<_HoldSheet> with Busy {
         await api.request('POST', widget.liveId == null ? '/holds' : '/lives/${widget.liveId}/hold', body: body);
         refreshHolds();
         messenger.showSnackBar(SnackBar(
-            content: Text(widget.liveId == null ? 'Separado por 30 min. Págalo en tu Bolsa' : 'Separado por 30 min. Lo pagas al final en tu Bolsa')));
+            content: Text('Separado por ${holdTime(widget.minutes)}. ${widget.liveId == null ? 'Págalo en tu Bolsa' : 'Lo pagas al final en tu Bolsa'}')));
         nav.pop(true);
       });
 
@@ -875,10 +883,10 @@ class _HoldSheetState extends State<_HoldSheet> with Busy {
             onPressed: loading || stock == 0 || (options.isNotEmpty && chosen == null) ? null : _hold,
             child: loading
                 ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2))
-                : const Text('Separar 30 min'),
+                : Text('Separar ${holdTime(widget.minutes)}'),
           ),
           const SizedBox(height: 6),
-          Text(widget.liveId == null ? 'Se reserva 30 minutos. Pagas a la tienda por Yape o Plin.' : 'Nadie ve qué separaste. Pagas todo junto al final.',
+          Text(widget.liveId == null ? 'Se reserva ${holdTime(widget.minutes)}. Pagas a la tienda por Yape o Plin.' : 'Nadie ve qué separaste. Pagas todo junto al final.',
               textAlign: TextAlign.center, style: const TextStyle(color: muted, fontSize: 12)),
           if (widget.liveId == null && p['store'] is Map)
             TextButton(

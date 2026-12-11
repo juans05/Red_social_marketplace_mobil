@@ -107,6 +107,8 @@ mixin LiveRoom<T extends StatefulWidget> on State<T> {
   bool get commentToHold => live?['mode'] == 'COMMERCE' && opt('commentToHold');
   /// Palabra para separar que eligió quien transmite; vacía = «lo quiero», «mío» o «separo».
   String get holdWord => ((live?['settings'] as Map?)?['keyword'] as String?) ?? '';
+  /// Cuánto se guarda lo separado en este LIVE (lo elige quien transmite).
+  int get holdMinutes => ((live?['settings'] as Map?)?['holdMinutes'] as int?) ?? 30;
   /// Yapa: meta de pedidos (0 = sin yapa) y el premio que puso la tienda.
   int get yapaGoal => live?['mode'] == 'COMMERCE' ? ((live?['settings'] as Map?)?['yapaGoal'] as int? ?? 0) : 0;
   String get yapaPrize => ((live?['settings'] as Map?)?['yapaPrize'] as String?) ?? '';
@@ -337,7 +339,7 @@ mixin LiveRoom<T extends StatefulWidget> on State<T> {
     final (String text, List<Widget> actions) = switch (n['status']) {
       'PENDING' => ('Separando…', <Widget>[]),
       'HELD' => (
-          '¡Es tuyo! $title${n['option'] != null ? ' · ${n['option']}' : ''} · 30 min',
+          '¡Es tuyo! $title${n['option'] != null ? ' · ${n['option']}' : ''} · ${holdTime(holdMinutes)}',
           [btn('Pagar', () => openBag(context)), btn('Deshacer', () => _unhold((n['hold'] as Map)['id'] as String), primary: false)],
         ),
       'CHOOSE' => (
@@ -613,7 +615,7 @@ class _LiveViewerScreenState extends State<LiveViewerScreen> with LiveRoom {
   void _hold(Json p) {
     if (api.user.value == null) return;
     final o = offer != null && (offer!['product'] as Map)['id'] == p['id'] && DateTime.parse(offer!['endsAt'] as String).isAfter(DateTime.now()) && (offer!['unitsLeft'] as int) > 0 ? offer : null;
-    showHoldSheet(context, p, liveId: liveId, offer: o);
+    showHoldSheet(context, p, liveId: liveId, offer: o, minutes: holdMinutes);
   }
 
   @override
@@ -966,6 +968,7 @@ class _CreateScreenState extends State<CreateScreen> with Busy {
   final _opts = Map<String, bool>.of(_defaultOpts);
   final _keyword = TextEditingController(); // vacía = las palabras de siempre
   ({int goal, String prize}) _yapa = (goal: 0, prize: '');
+  int _holdMinutes = 30;
   int? _credits;
   lk.LocalVideoTrack? _cam;
   var _pos = lk.CameraPosition.front;
@@ -1052,6 +1055,7 @@ class _CreateScreenState extends State<CreateScreen> with Busy {
         for (final e in _opts.entries) if (e.value != _defaultOpts[e.key]) e.key: e.value,
         if (_commerce && _keyword.text.trim().isNotEmpty) 'keyword': _keyword.text.trim(),
         if (_commerce && _yapa.goal > 0) ...{'yapaGoal': _yapa.goal, 'yapaPrize': _yapa.prize},
+        if (_commerce && _holdMinutes != 30) 'holdMinutes': _holdMinutes,
       };
       final Json token;
       try {
@@ -1411,6 +1415,7 @@ class _CreateScreenState extends State<CreateScreen> with Busy {
                           decoration: const InputDecoration(labelText: 'Palabra clave (opcional)', hintText: 'Ej.: la llevo', helperText: 'Vacía: «lo quiero», «mío» o «separo»'),
                         ),
                       ),
+                    _holdPicker(_holdMinutes, (m) => setSheet(() => _holdMinutes = m)),
                     ListTile(
                       leading: const Icon(Icons.card_giftcard_rounded),
                       title: const Text('Yapa (opcional)'),
@@ -1596,7 +1601,7 @@ class _BroadcastScreenState extends State<BroadcastScreen> with LiveRoom, Widget
       context: context,
       builder: (c) => AlertDialog(
         title: const Text('¿Terminar el LIVE?'),
-        content: const Text('Lo separado sigue reservado para tus clientes por 30 minutos.'),
+        content: Text('Lo separado sigue reservado para tus clientes por ${holdTime(holdMinutes)}.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Seguir')),
           TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Terminar')),
@@ -1720,6 +1725,12 @@ class _BroadcastScreenState extends State<BroadcastScreen> with LiveRoom, Widget
                     setSheet(() {});
                   },
                 ),
+              _holdPicker(holdMinutes, (m) async {
+                final f = _setOption('holdMinutes', m);
+                setSheet(() {});
+                await f;
+                setSheet(() {});
+              }),
               ListTile(
                 leading: const Icon(Icons.card_giftcard_rounded),
                 title: const Text('Yapa'),
@@ -2046,3 +2057,16 @@ Future<({int goal, String prize})?> _askYapa(BuildContext context, int goal, Str
     ),
   ); // sin dispose: el diálogo aún se anima al cerrar y los controladores mueren con él
 }
+
+/// Cuánto se guarda lo separado en el LIVE: de 10 min a 24 h.
+Widget _holdPicker(int value, ValueChanged<int> onChanged) => ListTile(
+      leading: const Icon(Icons.timer_outlined),
+      title: const Text('Tiempo para pagar'),
+      subtitle: const Text('Lo que separan se guarda este tiempo; si no pagan, vuelve al stock'),
+      trailing: DropdownButton<int>(
+        value: holdChoices.contains(value) ? value : 30,
+        underline: const SizedBox.shrink(),
+        items: [for (final m in holdChoices) DropdownMenuItem(value: m, child: Text(holdTime(m)))],
+        onChanged: (m) => m == null ? null : onChanged(m),
+      ),
+    );
