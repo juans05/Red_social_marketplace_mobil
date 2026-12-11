@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:livekit_client/livekit_client.dart' as lk;
 import 'package:socket_io_client/socket_io_client.dart' as io;
 import 'api.dart';
@@ -96,6 +97,7 @@ mixin LiveRoom<T extends StatefulWidget> on State<T> {
   final chatText = TextEditingController();
   Json? notice, heldPill; // aviso privado de «Comenta y es tuyo» y pastilla «Alguien separó»
   Json? bigGift; // regalo grande en el centro de la pantalla unos segundos
+  int yapaCount = 0; // pedidos que van para la yapa
   Timer? _noticeTimer, _pillTimer, _giftTimer;
   lk.LocalVideoTrack? preview; // cámara ya abierta antes de empezar: se ve al instante mientras conecta
   bool _previewPublished = false;
@@ -103,6 +105,11 @@ mixin LiveRoom<T extends StatefulWidget> on State<T> {
   /// Opciones del LIVE que elige quien transmite (botón ⋯).
   bool opt(String k, [bool byDefault = true]) => ((live?['settings'] as Map?)?[k] as bool?) ?? byDefault;
   bool get commentToHold => live?['mode'] == 'COMMERCE' && opt('commentToHold');
+  /// Palabra para separar que eligió quien transmite; vacía = «lo quiero», «mío» o «separo».
+  String get holdWord => ((live?['settings'] as Map?)?['keyword'] as String?) ?? '';
+  /// Yapa: meta de pedidos (0 = sin yapa) y el premio que puso la tienda.
+  int get yapaGoal => live?['mode'] == 'COMMERCE' ? ((live?['settings'] as Map?)?['yapaGoal'] as int? ?? 0) : 0;
+  String get yapaPrize => ((live?['settings'] as Map?)?['yapaPrize'] as String?) ?? '';
 
   Future<void> connectRoom() async {
     final l = live = await api.request('GET', '/lives/$liveId') as Json;
@@ -110,6 +117,7 @@ mixin LiveRoom<T extends StatefulWidget> on State<T> {
     offer = l['offer'] as Json?;
     game = l['game'] as Json?;
     viewers = l['viewers'] as int? ?? 0;
+    yapaCount = l['yapaCount'] as int? ?? 0;
     ended = l['status'] == 'ENDED';
     chat.addAll(((await api.request('GET', '/lives/$liveId/chat')) as List).cast<Json>());
     final s = socket = liveSocket(liveId);
@@ -139,6 +147,7 @@ mixin LiveRoom<T extends StatefulWidget> on State<T> {
     });
     on('game_result', (d) => result = Map<String, dynamic>.from(d as Map));
     on('viewers', (d) => viewers = (d as Map)['viewers'] as int? ?? viewers);
+    on('yapa', (d) => yapaCount = (d as Map)['count'] as int? ?? yapaCount);
     on('stock', (d) {
       final m = d as Map;
       if (pinned?['id'] == m['productId']) pinned = {...pinned!, 'stock': m['stock']};
@@ -182,6 +191,7 @@ mixin LiveRoom<T extends StatefulWidget> on State<T> {
         offer = l['offer'] as Json?;
         game = l['game'] as Json?;
         viewers = l['viewers'] as int? ?? viewers;
+        yapaCount = l['yapaCount'] as int? ?? yapaCount;
         ended = ended || l['status'] == 'ENDED';
       });
     } catch (_) {}
@@ -272,11 +282,18 @@ mixin LiveRoom<T extends StatefulWidget> on State<T> {
   void sendChat(String text) {
     if (text.trim().isEmpty) return;
     // Parece un «lo quiero»: se ve «Separando…» al instante y el servidor confirma (nunca «es tuyo» antes).
-    if (commentToHold && !(live?['isHost'] == true) && _looksLikeHold.hasMatch(text) && !text.contains('?')) showNotice({'status': 'PENDING'});
+    if (commentToHold && !(live?['isHost'] == true) && _looksLikeHold(text) && !text.contains('?')) showNotice({'status': 'PENDING'});
     socket?.emitWithAck('chat', {'liveId': liveId, 'body': text.trim()}, ack: _onHoldAck);
   }
 
-  static final _looksLikeHold = RegExp(r'^\s*(lo\s+(quiero|kiero)|m[ií]o|separo|#?\d{1,3})(\s|$|!)', caseSensitive: false);
+  static final _usualHold = RegExp(r'^\s*(lo\s+(quiero|kiero)|m[ií]o|separo|#?\d{1,3})(\s|$|!)', caseSensitive: false);
+  static final _numberHold = RegExp(r'^\s*#?\d{1,3}(\s|$|!)');
+  // Solo para mostrar «Separando…» al instante; el servidor decide (y entiende tildes y mayúsculas).
+  bool _looksLikeHold(String text) {
+    if (holdWord.isEmpty) return _usualHold.hasMatch(text);
+    final t = text.trim().toLowerCase(), w = holdWord.toLowerCase();
+    return _numberHold.hasMatch(text) || t == w || t.startsWith('$w ');
+  }
 
   void _onHoldAck(dynamic r) {
     if (!mounted || r is! Map) return;
@@ -462,6 +479,39 @@ mixin LiveRoom<T extends StatefulWidget> on State<T> {
     );
   }
 
+  /// Yapa del LIVE: la meta se llena con pedidos; al llegar, la tienda da el premio.
+  Widget yapaBanner() {
+    final goal = yapaGoal;
+    if (goal <= 0) return const SizedBox.shrink();
+    final done = yapaCount >= goal;
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Semantics(
+        liveRegion: done,
+        child: _glass(
+          Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Row(children: [
+              Expanded(
+                child: Text(done ? '🎁 ¡Yapa desbloqueada!' : '🎁 YAPA · Llegando a $goal pedidos',
+                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800)),
+              ),
+              Text('${done ? goal : yapaCount} / $goal', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontFeatures: [FontFeature.tabularFigures()])),
+            ]),
+            const SizedBox(height: 6),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(999),
+              child: LinearProgressIndicator(value: (yapaCount / goal).clamp(0, 1).toDouble(), minHeight: 8, color: fucsia, backgroundColor: Colors.white24),
+            ),
+            const SizedBox(height: 6),
+            Text(yapaPrize, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white)),
+          ]),
+          padding: const EdgeInsets.all(12),
+          radius: 14,
+        ),
+      ),
+    );
+  }
+
   Widget topBar({List<Widget> extra = const []}) {
     final host = live?['host'] as Json?;
     return Row(children: [
@@ -592,6 +642,7 @@ class _LiveViewerScreenState extends State<LiveViewerScreen> with LiveRoom {
               if (_error != null) Padding(padding: const EdgeInsets.all(16), child: Text(_error!, style: const TextStyle(color: Colors.white))),
               const SizedBox(height: 10),
               offerBanner(),
+              yapaBanner(),
               heldPillLayer(),
               const Spacer(),
               if (game != null) _gameCard(),
@@ -605,7 +656,7 @@ class _LiveViewerScreenState extends State<LiveViewerScreen> with LiveRoom {
               noticeLayer(),
               const SizedBox(height: 10),
               Row(children: [
-                Expanded(child: chatInput(hint: commentToHold ? 'Escribe «lo quiero» o el número' : 'Comenta…')),
+                Expanded(child: chatInput(hint: commentToHold ? 'Escribe «${holdWord.isEmpty ? 'lo quiero' : holdWord}» o el número' : 'Comenta…')),
                 if (!opt('showChat')) ...[const SizedBox(width: 8), roundAction(_chatOpen ? Icons.speaker_notes_off_outlined : Icons.chat_bubble_outline, _chatOpen ? 'Ocultar comentarios' : 'Ver comentarios', () => setState(() => _chatOpen = !_chatOpen))],
                 if (!ended && live?['isHost'] != true) ...[
                   const SizedBox(width: 8),
@@ -913,6 +964,8 @@ class _CreateScreenState extends State<CreateScreen> with Busy {
   // Opciones del LIVE elegidas antes de empezar (las mismas del botón ⋯ durante la transmisión).
   static const _defaultOpts = {'commentToHold': true, 'announce': true, 'showHolds': false, 'showChat': true};
   final _opts = Map<String, bool>.of(_defaultOpts);
+  final _keyword = TextEditingController(); // vacía = las palabras de siempre
+  ({int goal, String prize}) _yapa = (goal: 0, prize: '');
   int? _credits;
   lk.LocalVideoTrack? _cam;
   var _pos = lk.CameraPosition.front;
@@ -932,6 +985,7 @@ class _CreateScreenState extends State<CreateScreen> with Busy {
     _stopCamera();
     _title.dispose();
     _description.dispose();
+    _keyword.dispose();
     super.dispose();
   }
 
@@ -994,7 +1048,11 @@ class _CreateScreenState extends State<CreateScreen> with Busy {
         open = true;
         return;
       }
-      final changed = {for (final e in _opts.entries) if (e.value != _defaultOpts[e.key]) e.key: e.value};
+      final changed = <String, Object>{
+        for (final e in _opts.entries) if (e.value != _defaultOpts[e.key]) e.key: e.value,
+        if (_commerce && _keyword.text.trim().isNotEmpty) 'keyword': _keyword.text.trim(),
+        if (_commerce && _yapa.goal > 0) ...{'yapaGoal': _yapa.goal, 'yapaPrize': _yapa.prize},
+      };
       final Json token;
       try {
         // El token del video y las opciones van a la vez; el token se reusa al conectar.
@@ -1342,7 +1400,27 @@ class _CreateScreenState extends State<CreateScreen> with Busy {
                 return _SheetCard(children: [
                   Align(alignment: Alignment.centerLeft, child: Padding(padding: const EdgeInsets.fromLTRB(16, 14, 16, 0), child: Text('Opciones del LIVE', style: display(16)))),
                   if (_commerce) ...[
-                    toggle('commentToHold', 'Separar comentando', '«lo quiero», «mío», «separo» o el número del producto'),
+                    toggle('commentToHold', 'Separar comentando', 'Con tu palabra clave o el número del producto'),
+                    if (_opts['commentToHold']!)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                        child: TextField(
+                          controller: _keyword,
+                          maxLength: 20,
+                          inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[\p{L} ]', unicode: true))],
+                          decoration: const InputDecoration(labelText: 'Palabra clave (opcional)', hintText: 'Ej.: la llevo', helperText: 'Vacía: «lo quiero», «mío» o «separo»'),
+                        ),
+                      ),
+                    ListTile(
+                      leading: const Icon(Icons.card_giftcard_rounded),
+                      title: const Text('Yapa (opcional)'),
+                      subtitle: Text(_yapa.goal > 0 ? '${_yapa.goal} pedidos: ${_yapa.prize}' : 'Premio para todos al llegar a una meta de pedidos', maxLines: 2, overflow: TextOverflow.ellipsis),
+                      trailing: const Icon(Icons.edit_outlined),
+                      onTap: () async {
+                        final y = await _askYapa(context, _yapa.goal, _yapa.prize);
+                        if (y != null) setSheet(() => _yapa = y);
+                      },
+                    ),
                     toggle('announce', 'Avisar a todos «Alguien separó»', 'Sin nombre, en una pastilla chica'),
                     toggle('showHolds', 'Mostrar mis separaciones', 'Quién separó, encima del video (solo tú lo ves)'),
                   ],
@@ -1542,11 +1620,13 @@ class _BroadcastScreenState extends State<BroadcastScreen> with LiveRoom, Widget
   }
 
   /// Cambia una opción del LIVE; quien mira la recibe al instante por el socket.
-  Future<void> _setOption(String key, bool value) async {
+  Future<void> _setOption(String key, Object value) => _setOptions({key: value});
+
+  Future<void> _setOptions(Map<String, Object> changes) async {
     final before = live?['settings'];
-    setState(() => live = {...?live, 'settings': {...?(before as Map?), key: value}});
+    setState(() => live = {...?live, 'settings': {...?(before as Map?), ...changes}});
     try {
-      await api.request('PATCH', '/lives/$liveId/settings', body: {key: value});
+      await api.request('PATCH', '/lives/$liveId/settings', body: changes);
     } catch (e) {
       if (!mounted) return;
       setState(() => live = {...?live, 'settings': before});
@@ -1624,7 +1704,36 @@ class _BroadcastScreenState extends State<BroadcastScreen> with LiveRoom, Widget
             const Divider(),
             Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 0), child: Text('Configuración de este LIVE', style: display(16))),
             if (commerce) ...[
-              toggle('commentToHold', 'Separar comentando', '«lo quiero», «mío», «separo» o el número del producto'),
+              toggle('commentToHold', 'Separar comentando', 'Con tu palabra clave o el número del producto'),
+              if (opt('commentToHold'))
+                ListTile(
+                  leading: const Icon(Icons.key_rounded),
+                  title: const Text('Palabra clave'),
+                  subtitle: Text(holdWord.isEmpty ? '«lo quiero», «mío» o «separo»' : '«$holdWord»'),
+                  trailing: const Icon(Icons.edit_outlined),
+                  onTap: () async {
+                    final w = await _askKeyword(context, holdWord);
+                    if (w == null || w == holdWord) return;
+                    final f = _setOption('keyword', w);
+                    setSheet(() {});
+                    await f;
+                    setSheet(() {});
+                  },
+                ),
+              ListTile(
+                leading: const Icon(Icons.card_giftcard_rounded),
+                title: const Text('Yapa'),
+                subtitle: Text(yapaGoal > 0 ? '$yapaGoal pedidos: $yapaPrize' : 'Premio para todos al llegar a una meta de pedidos', maxLines: 2, overflow: TextOverflow.ellipsis),
+                trailing: const Icon(Icons.edit_outlined),
+                onTap: () async {
+                  final y = await _askYapa(context, yapaGoal, yapaPrize);
+                  if (y == null) return;
+                  final f = _setOptions({'yapaGoal': y.goal, 'yapaPrize': y.prize});
+                  setSheet(() {});
+                  await f;
+                  setSheet(() {});
+                },
+              ),
               toggle('announce', 'Avisar a todos «Alguien separó»', 'Sin nombre, en una pastilla chica'),
               toggle('showHolds', 'Mostrar mis separaciones', 'Quién separó, encima del video (solo tú lo ves)', byDefault: false),
             ],
@@ -1684,6 +1793,7 @@ class _BroadcastScreenState extends State<BroadcastScreen> with LiveRoom, Widget
                   ),
                 const SizedBox(height: 10),
                 offerBanner(),
+                yapaBanner(),
                 heldPillLayer(),
                 const Spacer(),
                 if (game != null && result?['gameId'] != game!['id'])
@@ -1867,4 +1977,72 @@ class _HostToolsState extends State<HostTools> with Busy, SingleTickerProviderSt
       ),
     );
   }
+}
+
+
+/// Pide la palabra clave para separar. Vacía = las de siempre. null = canceló.
+Future<String?> _askKeyword(BuildContext context, String current) {
+  final c = TextEditingController(text: current);
+  return showDialog<String>(
+    context: context,
+    builder: (d) => AlertDialog(
+      title: const Text('Palabra clave'),
+      content: TextField(
+        controller: c,
+        autofocus: true,
+        maxLength: 20,
+        inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[\p{L} ]', unicode: true))],
+        decoration: const InputDecoration(hintText: 'Ej.: la llevo', helperText: 'Vacía: «lo quiero», «mío» o «separo»'),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(d), child: const Text('Cancelar')),
+        FilledButton(onPressed: () => Navigator.pop(d, c.text.trim().replaceAll(RegExp(r'\s+'), ' ')), child: const Text('Guardar')),
+      ],
+    ),
+  ); // sin dispose: el diálogo aún se anima al cerrar y el controlador muere con él
+}
+
+/// Pide la yapa: meta de pedidos y premio. Meta 0 = sin yapa. null = canceló.
+Future<({int goal, String prize})?> _askYapa(BuildContext context, int goal, String prize) {
+  final g = TextEditingController(text: goal > 0 ? '$goal' : '');
+  final p = TextEditingController(text: prize);
+  final form = GlobalKey<FormState>();
+  return showDialog<({int goal, String prize})>(
+    context: context,
+    builder: (d) => AlertDialog(
+      title: const Text('Yapa del LIVE'),
+      content: Form(
+        key: form,
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const Text('Todos ven la barra y cada pedido la llena. Al llegar, das el premio en los pedidos de este LIVE.'),
+          const SizedBox(height: 12),
+          TextFormField(
+            controller: g,
+            autofocus: goal == 0,
+            keyboardType: TextInputType.number,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(3)],
+            decoration: const InputDecoration(labelText: 'Meta de pedidos', hintText: 'Ej.: 30'),
+          ),
+          TextFormField(
+            controller: p,
+            maxLength: 80,
+            decoration: const InputDecoration(labelText: 'La yapa', hintText: 'Ej.: un scrunchie gratis en cada pedido'),
+            validator: (v) => (int.tryParse(g.text) ?? 0) > 0 && (v ?? '').trim().isEmpty ? 'Escribe cuál es la yapa' : null,
+          ),
+        ]),
+      ),
+      actions: [
+        if (goal > 0) TextButton(onPressed: () => Navigator.pop(d, (goal: 0, prize: '')), child: const Text('Quitar')),
+        TextButton(onPressed: () => Navigator.pop(d), child: const Text('Cancelar')),
+        FilledButton(
+          onPressed: () {
+            if (!form.currentState!.validate()) return;
+            final n = int.tryParse(g.text) ?? 0;
+            Navigator.pop(d, (goal: n, prize: n > 0 ? p.text.trim().replaceAll(RegExp(r'\s+'), ' ') : ''));
+          },
+          child: const Text('Guardar'),
+        ),
+      ],
+    ),
+  ); // sin dispose: el diálogo aún se anima al cerrar y los controladores mueren con él
 }
