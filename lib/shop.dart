@@ -1520,7 +1520,8 @@ class _ProductFormState extends State<ProductForm> with Busy {
       final body = {
         'title': _title.text.trim(),
         if (_desc.text.trim().isNotEmpty) 'description': _desc.text.trim(),
-        'collection': _collection.text.trim().isEmpty ? null : _collection.text.trim(),
+        // Solo si hay o hubo pestaña: un servidor sin este campo no rechaza el producto.
+        if (_collection.text.trim().isNotEmpty || widget.product?['collection'] != null) 'collection': _collection.text.trim().isEmpty ? null : _collection.text.trim(),
         'price': _price.text.trim().replaceAll(',', '.'),
         'stock': labels.isEmpty ? int.tryParse(_stock.text.trim()) ?? 0 : _total,
         'options': <String>[],
