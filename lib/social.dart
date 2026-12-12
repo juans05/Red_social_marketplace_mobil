@@ -18,6 +18,7 @@ import 'live.dart';
 import 'main.dart' show Busy, openAuth, requireAccount;
 import 'moderation.dart';
 import 'shop.dart';
+import 'store.dart' show StoreScreen;
 import 'theme.dart';
 
 typedef Json = Map<String, dynamic>;

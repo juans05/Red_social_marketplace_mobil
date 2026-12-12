@@ -9,6 +9,7 @@ import 'api.dart';
 import 'live.dart';
 import 'main.dart' show Busy;
 import 'social.dart' show showReportSheet, withAccount;
+import 'store.dart';
 import 'theme.dart';
 
 typedef Json = Map<String, dynamic>;
@@ -888,6 +889,16 @@ class _HoldSheetState extends State<_HoldSheet> with Busy {
           const SizedBox(height: 6),
           Text(widget.liveId == null ? 'Se reserva ${holdTime(widget.minutes)}. Pagas a la tienda por Yape o Plin.' : 'Nadie ve qué separaste. Pagas todo junto al final.',
               textAlign: TextAlign.center, style: const TextStyle(color: muted, fontSize: 12)),
+          if (p['storeChat'] is Map && (p['storeChat'] as Map)['whatsappNumber'] != null)
+            TextButton.icon(
+              icon: const Icon(Icons.chat, color: whatsapp, size: 18),
+              label: const Text('Preguntar por WhatsApp'),
+              onPressed: () {
+                final c = (p['storeChat'] as Map).cast<String, dynamic>();
+                unawaited(api.request('POST', '/stores/${c['slug']}/tap', body: {'kind': 'whatsapp'}).then((_) {}, onError: (_) {}));
+                openWhatsApp(context, c['whatsappNumber'] as String, fillTemplate(c['waTemplate'] as String?, p));
+              },
+            ),
           if (widget.liveId == null && p['store'] is Map)
             TextButton(
               onPressed: () {
@@ -903,88 +914,6 @@ class _HoldSheetState extends State<_HoldSheet> with Busy {
 }
 
 // ======================= Tienda pública =======================
-
-class StoreScreen extends StatefulWidget {
-  const StoreScreen({super.key, required this.slug});
-  final String slug;
-  @override
-  State<StoreScreen> createState() => _StoreScreenState();
-}
-
-class _StoreScreenState extends State<StoreScreen> with Busy {
-  Json? _s;
-
-  @override
-  void initState() {
-    super.initState();
-    run(() async => _s = await api.request('GET', '/stores/${widget.slug}') as Json);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final s = _s, products = ((s?['products'] as List?) ?? const []).cast<Json>();
-    return Scaffold(
-      appBar: AppBar(title: Text(s == null ? 'Tienda' : '${s['name']}')),
-      floatingActionButton: ValueListenableBuilder(
-        valueListenable: holdsCount,
-        builder: (_, n, _) => n == 0
-            ? const SizedBox.shrink()
-            : FloatingActionButton.extended(
-                backgroundColor: ink,
-                foregroundColor: Colors.white,
-                icon: const Icon(Icons.shopping_bag_outlined),
-                label: Text('Bolsa ($n)'),
-                onPressed: () => openBag(context),
-              ),
-      ),
-      body: s == null
-          ? Center(child: loading ? const VentigoLoader() : errorLine(context))
-          : CustomScrollView(slivers: [
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                  child: Row(children: [
-                    Avatar(user: s['owner'] as Json, size: 48),
-                    const SizedBox(width: 12),
-                    Expanded(child: Text('${s['description'] ?? '@${(s['owner'] as Json)['username']}'}', style: const TextStyle(color: muted))),
-                    if (s['whatsappNumber'] != null)
-                      IconButton(tooltip: 'WhatsApp de la tienda', icon: const Icon(Icons.chat, color: whatsapp), onPressed: () => openWhatsApp(context, s['whatsappNumber'] as String, 'Hola, vi tu tienda en Ventigo')),
-                  ]),
-                ),
-              ),
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                  child: Wrap(spacing: 8, runSpacing: 8, children: [
-                    if (((s['rating'] as Json?)?['count'] as int? ?? 0) > 0)
-                      ActionChip(
-                        avatar: const Icon(Icons.star_rounded, color: Color(0xFFF5A524), size: 18),
-                        label: Text('${((s['rating'] as Json)['average'] as num).toStringAsFixed(1)} · ${(s['rating'] as Json)['count']} reseña${(s['rating'] as Json)['count'] == 1 ? '' : 's'}'),
-                        onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => StoreReviewsScreen(store: s))),
-                      )
-                    else
-                      const Chip(label: Text('Tienda nueva · sin reseñas')),
-                    if (s['deliveryFee'] != null)
-                      Chip(avatar: const Icon(Icons.delivery_dining_outlined, size: 18), label: Text('Delivery ${num.parse('${s['deliveryFee']}') == 0 ? 'gratis' : soles(s['deliveryFee'])}')),
-                    if (s['shippingFee'] != null) const Chip(avatar: Icon(Icons.local_shipping_outlined, size: 18), label: Text('Envío a provincia')),
-                  ]),
-                ),
-              ),
-              if (products.isEmpty) const SliverToBoxAdapter(child: Padding(padding: EdgeInsets.all(32), child: Text('Sin productos por ahora', textAlign: TextAlign.center, style: TextStyle(color: muted)))),
-              SliverPadding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                sliver: SliverGrid.count(
-                  crossAxisCount: 2,
-                  childAspectRatio: 0.6,
-                  crossAxisSpacing: 12,
-                  mainAxisSpacing: 12,
-                  children: [for (final p in products) ProductTile(product: p)],
-                ),
-              ),
-            ]),
-    );
-  }
-}
 
 // ======================= Vender =======================
 
