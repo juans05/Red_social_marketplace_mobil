@@ -981,7 +981,8 @@ class _SellerScreenState extends State<SellerScreen> with Busy {
   }
 
   Future<void> _editProduct([Json? p]) async {
-    final saved = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => ProductForm(product: p)));
+    final collections = {for (final x in _products) if (x['collection'] != null) '${x['collection']}'}.toList()..sort();
+    final saved = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => ProductForm(product: p, collections: collections)));
     if (saved == true) await _load();
   }
 
@@ -1044,6 +1045,30 @@ class _SellerScreenState extends State<SellerScreen> with Busy {
                       child: Text('Ver todos los pedidos (${_orders.length})'),
                     ),
                     const SizedBox(height: 12),
+                    Row(children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          icon: const Icon(Icons.palette_outlined),
+                          label: const Text('Apariencia'),
+                          onPressed: () async {
+                            final saved = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => AppearanceScreen(store: s, products: _products)));
+                            if (saved == true) await _load();
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          icon: const Icon(Icons.tune),
+                          label: const Text('Información'),
+                          onPressed: () async {
+                            final saved = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => StoreInfoScreen(store: s, products: _products, onEditStore: _editStore)));
+                            if (saved == true) await _load();
+                          },
+                        ),
+                      ),
+                    ]),
+                    const SizedBox(height: 8),
                     OutlinedButton.icon(
                       icon: const Icon(Icons.storefront_outlined),
                       label: const Text('Ver mi tienda como cliente'),
@@ -1416,8 +1441,10 @@ class _Group {
 }
 
 class ProductForm extends StatefulWidget {
-  const ProductForm({super.key, this.product});
+  const ProductForm({super.key, this.product, this.collections = const []});
   final Json? product;
+  /// Pestañas que la tienda ya usa, para elegir con un toque.
+  final List<String> collections;
   @override
   State<ProductForm> createState() => _ProductFormState();
 }
@@ -1426,6 +1453,7 @@ class _ProductFormState extends State<ProductForm> with Busy {
   static const _maxPhotos = 6;
   late final _title = TextEditingController(text: '${widget.product?['title'] ?? ''}');
   late final _desc = TextEditingController(text: '${widget.product?['description'] ?? ''}');
+  late final _collection = TextEditingController(text: '${widget.product?['collection'] ?? ''}');
   late final _price = TextEditingController(text: '${widget.product?['price'] ?? ''}');
   late final _stock = TextEditingController(text: '${widget.product?['stock'] ?? '1'}');
   late bool _active = widget.product == null || widget.product!['status'] == 'ACTIVE';
@@ -1443,7 +1471,7 @@ class _ProductFormState extends State<ProductForm> with Busy {
 
   @override
   void dispose() {
-    for (final c in [_title, _desc, _price, _stock, ..._stocks.values]) {
+    for (final c in [_title, _desc, _collection, _price, _stock, ..._stocks.values]) {
       c.dispose();
     }
     for (final g in _groups) {
@@ -1492,6 +1520,7 @@ class _ProductFormState extends State<ProductForm> with Busy {
       final body = {
         'title': _title.text.trim(),
         if (_desc.text.trim().isNotEmpty) 'description': _desc.text.trim(),
+        'collection': _collection.text.trim().isEmpty ? null : _collection.text.trim(),
         'price': _price.text.trim().replaceAll(',', '.'),
         'stock': labels.isEmpty ? int.tryParse(_stock.text.trim()) ?? 0 : _total,
         'options': <String>[],
@@ -1635,6 +1664,19 @@ class _ProductFormState extends State<ProductForm> with Busy {
         const SizedBox(height: 16),
         TextField(controller: _title, maxLength: 80, decoration: const InputDecoration(labelText: 'Nombre')),
         TextField(controller: _desc, maxLength: 1000, maxLines: 3, decoration: const InputDecoration(labelText: 'Descripción (opcional)')),
+        TextField(
+          controller: _collection,
+          maxLength: 30,
+          textCapitalization: TextCapitalization.sentences,
+          decoration: const InputDecoration(labelText: 'Pestaña en tu tienda (opcional)', hintText: 'Casacas, Polos, Joggers…', helperText: 'Agrupa tus productos en pestañas en la página de tu tienda'),
+          onChanged: (_) => setState(() {}),
+        ),
+        if (widget.collections.isNotEmpty)
+          Wrap(spacing: 6, children: [
+            for (final c in widget.collections)
+              ChoiceChip(label: Text(c), selected: _collection.text.trim() == c, onSelected: (_) => setState(() => _collection.text = c)),
+          ]),
+        const SizedBox(height: 8),
         const SizedBox(height: 8),
         Row(children: [
           Expanded(child: TextField(controller: _price, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Precio (S/)'))),

@@ -34,9 +34,36 @@ void main() {
     expect(openNow(hours, DateTime.utc(2026, 12, 14, 12)), (open: false, label: 'Cerrado · abre hoy 9 am'));
   });
 
+  test('logo palette keeps the logo colors, most used first, without white', () async {
+    final pixels = [...List.filled(600, 0xFFE4572E), ...List.filled(300, 0xFF29335C), ...List.filled(100, 0xFFFFFFFF)];
+    final colors = await paletteFromPixels(pixels);
+    expect(colors, isNotEmpty);
+    expect(colors.length, lessThanOrEqualTo(3));
+    expect((colors.first.r * 255).round(), greaterThan(180)); // el rojo naranja primero
+    expect(colors.any((c) => (c.b * 255).round() > (c.r * 255).round()), isTrue); // y el azul marino
+    expect(colors.any((c) => c.r > 0.95 && c.g > 0.95 && c.b > 0.95), isFalse);
+  });
+
   test('days are written short and in order', () {
     expect(daysLabel([5, 0, 1, 2, 3, 4]), 'Lun a sáb');
     expect(daysLabel([0, 2, 4]), 'Lun, mié y vie');
     expect(daysLabel([0, 1, 2, 3, 4, 5, 6]), 'Todos los días');
+  });
+
+  testWidgets('info screen stops adding questions at 6 and turns on hours with a default', (t) async {
+    final store = {
+      'name': 'Moda Lucía',
+      'profile': {'faqs': [{'q': '¿Por mayor?', 'a': 'Desde 6'}, {'q': '¿Tallas grandes?', 'a': 'Hasta XXL'}]},
+      'taps7d': {'faq': 42, 'whatsapp': 9},
+    };
+    await t.pumpWidget(MaterialApp(home: StoreInfoScreen(store: store, products: const [], onEditStore: () async {})));
+    expect(find.textContaining('42 toques en tus preguntas · 9 te escribieron'), findsOneWidget);
+    await t.scrollUntilVisible(find.text('Agregar tu propia pregunta'), 300, scrollable: find.byType(Scrollable).first);
+    expect(t.widget<OutlinedButton>(find.widgetWithText(OutlinedButton, 'Agregar tu propia pregunta')).onPressed, isNull);
+    await t.scrollUntilVisible(find.text('Mostrar mi horario'), -300, scrollable: find.byType(Scrollable).first);
+    await t.tap(find.text('Mostrar mi horario'));
+    await t.pump();
+    expect(find.text('Abre 9 am'), findsOneWidget);
+    expect(find.text('Cierra 7 pm'), findsOneWidget);
   });
 }

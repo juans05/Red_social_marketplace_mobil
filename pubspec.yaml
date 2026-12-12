@@ -19,6 +19,7 @@ dependencies:
   http: ^1.6.0
   image_picker: ^1.2.4
   livekit_client: ^2.14.0
+  material_color_utilities: any # viene con Flutter: colores sacados del logo de la tienda
   qr_flutter: ^4.1.0
   share_plus: ^13.3.1
   socket_io_client: ^3.1.6

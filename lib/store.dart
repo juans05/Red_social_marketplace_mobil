@@ -1,9 +1,15 @@
 // Página de la tienda: lo que ve el comprador (StoreScreen) y lo que configura la vendedora
 // (AppearanceScreen e StoreInfoScreen). El servidor ya manda solo lo que la vendedora dejó encendido.
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show consolidateHttpClientResponseBytes;
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:material_color_utilities/material_color_utilities.dart' show QuantizerCelebi, Score;
 import 'api.dart';
 import 'live.dart' show LiveViewerScreen;
 import 'main.dart' show Busy;
@@ -431,4 +437,559 @@ class _StoreScreenState extends State<StoreScreen> with Busy {
           onSelected: (_) => onTap(),
         ),
       );
+}
+
+// ---------- Colores del logo ----------
+
+/// Hasta 3 colores principales de un logo (de más a menos usado), sin blancos.
+/// Usa el mismo cuantizador que Material para su color dinámico.
+Future<List<Color>> paletteFromPixels(List<int> argb) async {
+  final result = await QuantizerCelebi().quantize(argb, 64);
+  final counts = Map.of(result.colorToCount)..removeWhere((c, _) => _isWhite(c) || (c >> 24) & 0xFF < 128);
+  final picked = Score.score(counts, desired: 3, fallbackColorARGB: 0).where((c) => c != 0).toList();
+  // Un logo negro o gris no pasa el filtro de color de Score: se completa con los más usados.
+  for (final c in (counts.entries.toList()..sort((a, b) => b.value - a.value)).map((e) => e.key)) {
+    if (picked.length >= 3) break;
+    if (!picked.contains(c)) picked.add(c);
+  }
+  int usage(int c) => counts[c] ?? 0;
+  picked.sort((a, b) => usage(b) - usage(a));
+  return [for (final c in picked.take(3)) Color(c | 0xFF000000)];
+}
+
+bool _isWhite(int c) => ((c >> 16) & 0xFF) > 235 && ((c >> 8) & 0xFF) > 235 && (c & 0xFF) > 235;
+
+/// Colores de una imagen (archivo nuevo o URL guardada), leída en 64 px para que sea instantáneo.
+Future<List<Color>> logoPalette(Uint8List bytes) async {
+  final codec = await ui.instantiateImageCodec(bytes, targetWidth: 64);
+  final image = (await codec.getNextFrame()).image;
+  final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+  if (data == null) return const [];
+  final px = <int>[];
+  for (var i = 0; i + 3 < data.lengthInBytes; i += 4) {
+    px.add((data.getUint8(i + 3) << 24) | (data.getUint8(i) << 16) | (data.getUint8(i + 1) << 8) | data.getUint8(i + 2));
+  }
+  return paletteFromPixels(px);
+}
+
+// ---------- Apariencia (la vendedora) ----------
+
+const suggestedColors = [
+  ('Fucsia', '#D6006A'), ('Morado', '#7C3AED'), ('Azul', '#2563EB'), ('Turquesa', '#0F766E'),
+  ('Verde', '#15803D'), ('Naranja', '#C2410C'), ('Rojo', '#B91C1C'), ('Negro', '#17121C'),
+];
+
+class AppearanceScreen extends StatefulWidget {
+  const AppearanceScreen({super.key, required this.store, required this.products});
+  final Json store;
+  final List<Json> products;
+  @override
+  State<AppearanceScreen> createState() => _AppearanceScreenState();
+}
+
+class _AppearanceScreenState extends State<AppearanceScreen> with Busy {
+  XFile? _logo, _cover; // fotos nuevas, aún sin subir
+  bool _noLogo = false, _noCover = false;
+  late String _color = (widget.store['themeColor'] as String?) ?? '#D6006A';
+  late final List<String> _featured = ((widget.store['featuredProductIds'] as List?) ?? const []).cast<String>().where((id) => widget.products.any((p) => p['id'] == id)).toList();
+  late final _hexField = TextEditingController(text: _color.substring(1));
+  List<Color> _fromLogo = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    final url = widget.store['logoUrl'] as String?;
+    if (url != null) unawaited(_paletteFromUrl(url));
+  }
+
+  @override
+  void dispose() {
+    _hexField.dispose();
+    super.dispose();
+  }
+
+  Future<void> _paletteFromUrl(String url) async {
+    try {
+      final req = await HttpClient().getUrl(Uri.parse(url));
+      final res = await req.close();
+      final bytes = await consolidateHttpClientResponseBytes(res);
+      final colors = await logoPalette(bytes);
+      if (mounted) setState(() => _fromLogo = colors);
+    } catch (_) {} // sin colores del logo: quedan los sugeridos y el código
+  }
+
+  Future<void> _pick(bool logo) async {
+    final f = await ImagePicker().pickImage(source: ImageSource.gallery, maxWidth: logo ? 800 : 1600, imageQuality: 85);
+    if (f == null) return;
+    setState(() => logo ? (_logo = f, _noLogo = false) : (_cover = f, _noCover = false));
+    if (logo) {
+      final colors = await logoPalette(await f.readAsBytes());
+      if (mounted) setState(() => _fromLogo = colors);
+    }
+  }
+
+  void _setColor(String hex) => setState(() {
+        _color = hex.toUpperCase();
+        if (_hexField.text.toUpperCase() != _color.substring(1)) _hexField.text = _color.substring(1);
+      });
+
+  Json get _preview => {
+        ...widget.store,
+        'themeColor': readableHex(_color),
+        if (_noLogo) 'logoUrl': null,
+        if (_noCover) 'coverUrl': null,
+      };
+
+  Future<void> _wheel() async {
+    var hsv = HSVColor.fromColor(storeColor({'themeColor': _color}));
+    final picked = await showDialog<String>(
+      context: context,
+      builder: (c) => StatefulBuilder(
+        builder: (c, set) {
+          final color = hsv.toColor();
+          Widget slider(String label, double v, double max, ValueChanged<double> on) => Row(children: [
+                SizedBox(width: 72, child: Text(label, style: const TextStyle(fontSize: 13))),
+                Expanded(child: Slider(value: v, max: max, onChanged: (x) => set(() => on(x)))),
+              ]);
+          return AlertDialog(
+            title: const Text('Elige tu color'),
+            content: Column(mainAxisSize: MainAxisSize.min, children: [
+              Container(height: 64, decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(14))),
+              const SizedBox(height: 12),
+              slider('Tono', hsv.hue, 360, (x) => hsv = hsv.withHue(x)),
+              slider('Intensidad', hsv.saturation, 1, (x) => hsv = hsv.withSaturation(x)),
+              slider('Brillo', hsv.value, 1, (x) => hsv = hsv.withValue(x)),
+              Text(hexOf(color), style: const TextStyle(color: muted)),
+            ]),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancelar')),
+              FilledButton(onPressed: () => Navigator.pop(c, hexOf(color)), child: const Text('Usar este color')),
+            ],
+          );
+        },
+      ),
+    );
+    if (picked != null) _setColor(picked);
+  }
+
+  Future<void> _chooseFeatured() async {
+    final chosen = [..._featured];
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (c) => StatefulBuilder(
+        builder: (c, set) => DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.7,
+          builder: (c, scroll) => ListView(controller: scroll, children: [
+            Padding(padding: const EdgeInsets.all(16), child: Text('Elige hasta 3 destacados (${chosen.length}/3)', style: display(18))),
+            for (final p in widget.products.where((p) => p['status'] == 'ACTIVE'))
+              CheckboxListTile(
+                value: chosen.contains(p['id']),
+                secondary: productImage(p, w: 40, h: 52, radius: 8),
+                title: Text('${p['title']}'),
+                subtitle: Text(soles(p['price'])),
+                onChanged: (on) => set(() {
+                  if (on == true && chosen.length < 3) chosen.add(p['id'] as String);
+                  if (on == false) chosen.remove(p['id']);
+                }),
+              ),
+            Padding(padding: const EdgeInsets.all(16), child: FilledButton(onPressed: () => Navigator.pop(c), child: const Text('Listo'))),
+          ]),
+        ),
+      ),
+    );
+    setState(() => _featured
+      ..clear()
+      ..addAll(chosen));
+  }
+
+  Future<void> _save() => run(() async {
+        final nav = Navigator.of(context), messenger = ScaffoldMessenger.of(context);
+        final logo = _logo == null ? null : await api.uploadMedia('avatar', _logo!.path);
+        final cover = _cover == null ? null : await api.uploadMedia('cover', _cover!.path);
+        final saved = await api.request('PUT', '/stores/me/appearance', body: {
+          if (logo != null) 'logoPublicId': logo else if (_noLogo) 'logoPublicId': null,
+          if (cover != null) 'coverPublicId': cover else if (_noCover) 'coverPublicId': null,
+          'themeColor': _color,
+          'featuredProductIds': _featured,
+        }) as Json;
+        if (saved['themeColor'] != _color) {
+          messenger.showSnackBar(SnackBar(content: Text('Guardamos ${saved['themeColor']}, un poco más oscuro, para que se lea la letra blanca')));
+        }
+        nav.pop(true);
+      });
+
+  Widget _swatch(String hex, String name) {
+    final on = _color == hex.toUpperCase();
+    final c = storeColor({'themeColor': hex.toUpperCase()});
+    return Semantics(
+      button: true,
+      selected: on,
+      label: name,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: () => _setColor(hex),
+        child: Container(
+          height: 52,
+          decoration: BoxDecoration(color: c, borderRadius: BorderRadius.circular(14), border: on ? Border.all(color: Colors.white, width: 3) : null, boxShadow: on ? [BoxShadow(color: c, spreadRadius: 2)] : null),
+          child: on ? const Icon(Icons.check, color: Colors.white) : null,
+        ),
+      ),
+    );
+  }
+
+  Widget _grid(List<Widget> children) => GridView.count(
+        crossAxisCount: 4,
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        mainAxisSpacing: 12,
+        crossAxisSpacing: 12,
+        childAspectRatio: 1.4,
+        children: children,
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final preview = _preview;
+    final shown = readableHex(_color);
+    final width = MediaQuery.sizeOf(context).width - 32;
+    final logoLocal = _logo == null ? null : Image.file(File(_logo!.path), fit: BoxFit.cover);
+    final coverLocal = _cover == null ? null : Image.file(File(_cover!.path), fit: BoxFit.cover, width: width, height: width * 9 / 16);
+    final byId = {for (final p in widget.products) p['id']: p};
+    return Scaffold(
+      appBar: AppBar(title: const Text('Apariencia'), actions: [
+        Padding(padding: const EdgeInsets.only(right: 8), child: FilledButton(onPressed: loading ? null : _save, child: const Text('Guardar'))),
+      ]),
+      body: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 32), children: [
+        errorLine(context),
+        const Text('ASÍ TE VEN LOS COMPRADORES', style: TextStyle(color: muted, fontSize: 12, fontWeight: FontWeight.w600, letterSpacing: 0.5)),
+        const SizedBox(height: 8),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(16),
+          child: DecoratedBox(
+            decoration: BoxDecoration(border: Border.all(color: line), borderRadius: BorderRadius.circular(16)),
+            child: Stack(clipBehavior: Clip.none, children: [
+              Column(children: [
+                storeCover(preview, width, local: coverLocal),
+                const SizedBox(height: 44),
+              ]),
+              Positioned(
+                left: 12,
+                right: 12,
+                bottom: 6,
+                child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                  storeLogo(preview, size: 64, local: logoLocal),
+                  const SizedBox(width: 10),
+                  Expanded(child: Text('${widget.store['name']}', style: display(17, weight: FontWeight.w800))),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                    decoration: BoxDecoration(color: storeColor(preview), borderRadius: BorderRadius.circular(999)),
+                    child: const Text('Seguir', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 12)),
+                  ),
+                ]),
+              ),
+            ]),
+          ),
+        ),
+        const SizedBox(height: 20),
+        Text('Portada', style: display(16)),
+        const Text('Una foto horizontal: tu local, tu mercadería o tu marca.', style: TextStyle(color: muted, fontSize: 13)),
+        Row(children: [
+          TextButton.icon(onPressed: () => _pick(false), icon: const Icon(Icons.add_photo_alternate_outlined), label: Text(_cover != null || (!_noCover && widget.store['coverUrl'] != null) ? 'Cambiar portada' : 'Subir portada')),
+          if (_cover != null || (!_noCover && widget.store['coverUrl'] != null)) TextButton(onPressed: () => setState(() => (_cover = null, _noCover = true)), child: const Text('Quitar')),
+        ]),
+        const SizedBox(height: 8),
+        Text('Logo', style: display(16)),
+        Row(children: [
+          TextButton.icon(onPressed: () => _pick(true), icon: const Icon(Icons.image_outlined), label: Text(_logo != null || (!_noLogo && widget.store['logoUrl'] != null) ? 'Cambiar logo' : 'Subir logo')),
+          if (_logo != null || (!_noLogo && widget.store['logoUrl'] != null)) TextButton(onPressed: () => setState(() => (_logo = null, _noLogo = true)), child: const Text('Quitar')),
+        ]),
+        const SizedBox(height: 12),
+        Row(children: [
+          Expanded(child: Text('Color de tu tienda', style: display(16))),
+          Text(shown, style: const TextStyle(color: muted, fontSize: 13)),
+        ]),
+        const SizedBox(height: 8),
+        if (_fromLogo.isNotEmpty) ...[
+          const Text('Sacados de tu logo', style: TextStyle(color: muted, fontSize: 13, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 8),
+          _grid([for (var i = 0; i < _fromLogo.length; i++) _swatch(hexOf(_fromLogo[i]), 'Color ${i + 1} del logo')]),
+          const SizedBox(height: 12),
+        ],
+        const Text('Sugeridos', style: TextStyle(color: muted, fontSize: 13, fontWeight: FontWeight.w600)),
+        const SizedBox(height: 8),
+        _grid([for (final (name, hex) in suggestedColors) _swatch(hex, name)]),
+        const SizedBox(height: 12),
+        const Text('Otro color', style: TextStyle(color: muted, fontSize: 13, fontWeight: FontWeight.w600)),
+        const SizedBox(height: 8),
+        Row(children: [
+          InkWell(
+            onTap: _wheel,
+            borderRadius: BorderRadius.circular(14),
+            child: Container(
+              width: 52,
+              height: 52,
+              decoration: BoxDecoration(color: storeColor({'themeColor': _color}), borderRadius: BorderRadius.circular(14), border: Border.all(color: line, width: 1.5)),
+              child: const Icon(Icons.palette_outlined, color: Colors.white, semanticLabel: 'Rueda de colores'),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: TextField(
+              controller: _hexField,
+              maxLength: 6,
+              textCapitalization: TextCapitalization.characters,
+              decoration: const InputDecoration(prefixText: '# ', labelText: 'Código de tu marca', hintText: 'FF7A00', counterText: ''),
+              onChanged: (v) {
+                if (RegExp(r'^[0-9A-Fa-f]{6}$').hasMatch(v)) _setColor('#$v');
+              },
+            ),
+          ),
+        ]),
+        const SizedBox(height: 6),
+        const Text('Pinta tus botones, tu insignia y tus precios destacados. «Separar» sigue siendo fucsia.', style: TextStyle(color: muted, fontSize: 12)),
+        if (shown != _color)
+          Container(
+            margin: const EdgeInsets.only(top: 10),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(color: const Color(0xFFFFF6D6), borderRadius: BorderRadius.circular(12)),
+            child: Text('Ese color es muy claro para letra blanca. Usaremos $shown, un poco más oscuro, para que se lea.', style: const TextStyle(color: Color(0xFF5C3D00), fontSize: 13)),
+          ),
+        const SizedBox(height: 20),
+        Row(children: [
+          Expanded(child: Text('Destacados', style: display(16))),
+          Text('${_featured.length} de 3', style: const TextStyle(color: muted, fontSize: 13)),
+        ]),
+        for (final id in _featured)
+          if (byId[id] case final p?)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: productImage(p, w: 40, h: 52, radius: 8),
+              title: Text('${p['title']}'),
+              subtitle: Text(soles(p['price'])),
+              trailing: IconButton(tooltip: 'Quitar de destacados', icon: const Icon(Icons.close), onPressed: () => setState(() => _featured.remove(id))),
+            ),
+        TextButton.icon(onPressed: widget.products.isEmpty ? null : _chooseFeatured, icon: const Icon(Icons.star_outline), label: const Text('Elegir destacados')),
+      ]),
+    );
+  }
+}
+
+// ---------- Información (la vendedora) ----------
+
+const _showLabels = {
+  'badges': ('Insignias', 'Ventas, confirma pagos rápido, antigüedad'),
+  'live': ('Aviso de EN VIVO', 'Cuando transmites, sale arriba de tu tienda'),
+  'featured': ('Destacados', 'Tus 3 productos fijados'),
+  'faq': ('Preguntas rápidas', 'Respuestas al instante'),
+  'hours': ('Horario', 'Y el aviso «Abierto ahora»'),
+  'followers': ('Número de seguidores', 'Junto a tus reseñas'),
+  'owner': ('Atendida por @tuusuario', 'Enlaza tu perfil personal. Tus amigos nunca se muestran'),
+};
+const _autoFaqs = {'delivery': '¿Hacen delivery?', 'payment': '¿Cómo pago?', 'returns': '¿Puedo cambiar?', 'hours': '¿Cuándo atienden?'};
+const _returnPhrases = ['Cambio de talla hasta 7 días, con etiqueta.', 'Las ofertas no tienen cambio.', 'Sin devolución por cambio de opinión.', 'Si llega fallado, lo cambiamos o te devolvemos el dinero.'];
+
+class StoreInfoScreen extends StatefulWidget {
+  const StoreInfoScreen({super.key, required this.store, required this.products, required this.onEditStore});
+  final Json store;
+  final List<Json> products;
+  final Future<void> Function() onEditStore;
+  @override
+  State<StoreInfoScreen> createState() => _StoreInfoScreenState();
+}
+
+class _StoreInfoScreenState extends State<StoreInfoScreen> with Busy {
+  late final Json _p = (widget.store['profile'] as Json?) ?? const {};
+  late final Map<String, bool> _show = {for (final k in _showLabels.keys) k: ((_p['show'] as Json?)?[k] as bool?) ?? k != 'owner'};
+  late List<int> _days = (((_p['hours'] as Json?)?['days'] as List?) ?? const [0, 1, 2, 3, 4, 5]).cast<int>().toList();
+  late String _open = ((_p['hours'] as Json?)?['open'] as String?) ?? '09:00', _close = ((_p['hours'] as Json?)?['close'] as String?) ?? '19:00';
+  late bool _hasHours = _p['hours'] != null;
+  late final _returns = TextEditingController(text: (_p['returns'] as String?) ?? '');
+  late final _template = TextEditingController(text: (_p['waTemplate'] as String?) ?? '');
+  late final Set<String> _faqOff = {...((_p['faqOff'] as List?) ?? const []).cast<String>()};
+  late final List<({String q, String a})> _faqs = [for (final f in ((_p['faqs'] as List?) ?? const []).cast<Json>()) (q: '${f['q']}', a: '${f['a']}')];
+  late final Set<String> _hidden = {...(((_p['tabs'] as Json?)?['hidden'] as List?) ?? const []).cast<String>()};
+  late final List<String> _tabs = () {
+    final names = {for (final p in widget.products) if (p['collection'] != null) '${p['collection']}'};
+    final order = (((_p['tabs'] as Json?)?['order'] as List?) ?? const []).cast<String>().where(names.contains).toList();
+    return [...order, ...(names.difference(order.toSet()).toList()..sort())];
+  }();
+
+  int get _faqCount => _autoFaqs.length - _faqOff.length + _faqs.length;
+
+  @override
+  void dispose() {
+    _returns.dispose();
+    _template.dispose();
+    super.dispose();
+  }
+
+  Future<void> _time(bool open) async {
+    final cur = open ? _open : _close;
+    final t = await showTimePicker(context: context, initialTime: TimeOfDay(hour: int.parse(cur.substring(0, 2)), minute: int.parse(cur.substring(3))));
+    if (t == null) return;
+    final v = '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+    setState(() => open ? _open = v : _close = v);
+  }
+
+  Future<void> _editFaq([int? i]) async {
+    final q = TextEditingController(text: i == null ? '' : _faqs[i].q), a = TextEditingController(text: i == null ? '' : _faqs[i].a);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(i == null ? 'Tu pregunta' : 'Editar pregunta'),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          TextField(controller: q, maxLength: 60, decoration: const InputDecoration(labelText: 'Pregunta', hintText: '¿Venden por mayor?')),
+          TextField(controller: a, maxLength: 200, maxLines: 3, decoration: const InputDecoration(labelText: 'Respuesta', hintText: 'Sí, desde 6 prendas.')),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancelar')),
+          FilledButton(onPressed: () => Navigator.pop(c, q.text.trim().isNotEmpty && a.text.trim().isNotEmpty), child: const Text('Guardar')),
+        ],
+      ),
+    );
+    if (ok == true) setState(() => i == null ? _faqs.add((q: q.text.trim(), a: a.text.trim())) : _faqs[i] = (q: q.text.trim(), a: a.text.trim()));
+    q.dispose();
+    a.dispose();
+  }
+
+  Future<void> _save() => run(() async {
+        final nav = Navigator.of(context);
+        String? v(TextEditingController c) => c.text.trim().isEmpty ? null : c.text.trim();
+        await api.request('PUT', '/stores/me/profile', body: {
+          'show': _show,
+          'hours': _hasHours ? {'days': _days, 'open': _open, 'close': _close} : null,
+          'returns': v(_returns),
+          'faqOff': _faqOff.toList(),
+          'faqs': [for (final f in _faqs) {'q': f.q, 'a': f.a}],
+          'tabs': {'order': _tabs, 'hidden': _hidden.where(_tabs.contains).toList()},
+          'waTemplate': v(_template),
+        });
+        nav.pop(true);
+      });
+
+  Widget _title(String t, [String? hint]) => Padding(
+        padding: const EdgeInsets.only(top: 24, bottom: 6),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(t, style: display(18)),
+          if (hint != null) Text(hint, style: const TextStyle(color: muted, fontSize: 13)),
+        ]),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final taps = widget.store['taps7d'] as Json?;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Información'), actions: [
+        Padding(padding: const EdgeInsets.only(right: 8), child: FilledButton(onPressed: loading ? null : _save, child: const Text('Guardar'))),
+      ]),
+      body: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 40), children: [
+        errorLine(context),
+        if (taps != null)
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(color: const Color(0xFFF7F2F5), borderRadius: BorderRadius.circular(14)),
+            child: Text('Últimos 7 días: ${taps['faq']} toques en tus preguntas · ${taps['whatsapp']} te escribieron por WhatsApp', style: const TextStyle(fontSize: 13)),
+          ),
+        _title('Qué se muestra en tu tienda', 'Apaga lo que no quieras que vean.'),
+        for (final e in _showLabels.entries)
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            value: _show[e.key]!,
+            title: Text(e.value.$1),
+            subtitle: Text(e.value.$2),
+            onChanged: (on) => setState(() => _show[e.key] = on),
+          ),
+        const Text('Las insignias las calcula Ventigo: puedes ocultarlas, pero no cambiar los números.', style: TextStyle(color: muted, fontSize: 12)),
+        _title('Pagos y entrega'),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.payments_outlined),
+          title: const Text('Yape, Plin, delivery, envío y recojo'),
+          subtitle: const Text('Se editan en «Editar tienda»'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: widget.onEditStore,
+        ),
+        _title('Horario'),
+        SwitchListTile(contentPadding: EdgeInsets.zero, value: _hasHours, title: const Text('Mostrar mi horario'), onChanged: (on) => setState(() => _hasHours = on)),
+        if (_hasHours) ...[
+          Wrap(spacing: 6, children: [
+            for (var d = 0; d < 7; d++)
+              FilterChip(
+                label: Text(['L', 'M', 'M', 'J', 'V', 'S', 'D'][d]),
+                tooltip: ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'][d],
+                selected: _days.contains(d),
+                showCheckmark: false,
+                onSelected: (on) => setState(() => on ? _days = [..._days, d] : _days = _days.where((x) => x != d).toList()),
+              ),
+          ]),
+          Row(children: [
+            Expanded(child: OutlinedButton(onPressed: () => _time(true), child: Text('Abre ${hourLabel(_open)}'))),
+            const SizedBox(width: 10),
+            Expanded(child: OutlinedButton(onPressed: () => _time(false), child: Text('Cierra ${hourLabel(_close)}'))),
+          ]),
+        ],
+        _title('Cambios y devoluciones', 'Tu texto no reemplaza los derechos del comprador: el Libro de Reclamaciones sigue disponible.'),
+        Wrap(spacing: 6, runSpacing: 6, children: [
+          for (final f in _returnPhrases)
+            ActionChip(
+              label: Text('+ $f', style: const TextStyle(fontSize: 12)),
+              onPressed: () => setState(() => _returns.text = '${_returns.text.trim()} $f'.trim()),
+            ),
+        ]),
+        const SizedBox(height: 8),
+        TextField(controller: _returns, maxLength: 200, maxLines: 3, decoration: const InputDecoration(labelText: 'Tu política de cambios')),
+        _title('Preguntas rápidas', '$_faqCount de 6. Las automáticas se arman con tus datos: si los cambias, la respuesta cambia sola.'),
+        for (final e in _autoFaqs.entries)
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            value: !_faqOff.contains(e.key),
+            title: Text(e.value),
+            subtitle: const Text('Automática', style: TextStyle(color: green, fontSize: 12)),
+            onChanged: (on) {
+              if (on && _faqCount >= 6) return;
+              setState(() => on ? _faqOff.remove(e.key) : _faqOff.add(e.key));
+            },
+          ),
+        for (var i = 0; i < _faqs.length; i++)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(_faqs[i].q),
+            subtitle: Text(_faqs[i].a, maxLines: 2, overflow: TextOverflow.ellipsis),
+            onTap: () => _editFaq(i),
+            trailing: IconButton(tooltip: 'Quitar pregunta', icon: const Icon(Icons.close), onPressed: () => setState(() => _faqs.removeAt(i))),
+          ),
+        OutlinedButton.icon(onPressed: _faqCount >= 6 ? null : () => _editFaq(), icon: const Icon(Icons.add), label: const Text('Agregar tu propia pregunta')),
+        _title('Pestañas de productos', _tabs.isEmpty ? 'Ponle una «Pestaña en tu tienda» a tus productos (Casacas, Polos…) y aparecen aquí.' : 'Arrastra para ordenar; apaga las que no quieras mostrar.'),
+        if (_tabs.isNotEmpty)
+          ReorderableListView(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            buildDefaultDragHandles: false,
+            onReorder: (a, b) => setState(() => _tabs.insert(b > a ? b - 1 : b, _tabs.removeAt(a))),
+            children: [
+              for (var i = 0; i < _tabs.length; i++)
+                ListTile(
+                  key: ValueKey(_tabs[i]),
+                  contentPadding: EdgeInsets.zero,
+                  leading: ReorderableDragStartListener(index: i, child: const Icon(Icons.drag_indicator, semanticLabel: 'Mover')),
+                  title: Text(_tabs[i]),
+                  subtitle: Text('${widget.products.where((p) => p['collection'] == _tabs[i]).length} productos'),
+                  trailing: Switch(value: !_hidden.contains(_tabs[i]), onChanged: (on) => setState(() => on ? _hidden.remove(_tabs[i]) : _hidden.add(_tabs[i]))),
+                ),
+            ],
+          ),
+        _title('WhatsApp'),
+        TextField(
+          controller: _template,
+          maxLength: 160,
+          maxLines: 2,
+          decoration: const InputDecoration(labelText: 'Mensaje que te llega escrito', hintText: 'Hola, vi en Ventigo [producto] a [precio]. ¿Está disponible?', helperText: '[producto] y [precio] se llenan solos'),
+        ),
+        const Text('Tip: activa «Mensaje de bienvenida» y «Mensaje de ausencia» en WhatsApp Business (Herramientas para la empresa) para responder solo fuera de tu horario.',
+            style: TextStyle(color: muted, fontSize: 12, height: 1.4)),
+      ]),
+    );
+  }
 }
