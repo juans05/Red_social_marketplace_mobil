@@ -101,7 +101,7 @@ String _initials(String name) {
 }
 
 /// Logo redondo con el borde del color de la tienda; sin logo, sus iniciales sobre su color.
-Widget storeLogo(Json s, {double size = 88, String? localPath, Widget? local}) {
+Widget storeLogo(Json s, {double size = 88, Widget? local}) {
   final color = storeColor(s);
   final url = s['logoUrl'] as String?;
   final initials = Container(
@@ -152,6 +152,8 @@ class _StoreScreenState extends State<StoreScreen> with Busy {
       _following = _s!['following'] == true;
     });
   }
+
+  bool _mine(Json s) => (s['owner'] as Json?)?['id'] == api.user.value?['id'];
 
   Json get _chat => {'slug': _s!['slug'], 'whatsappNumber': _s!['whatsappNumber'], 'waTemplate': (_s!['profile'] as Json?)?['waTemplate']};
 
@@ -237,15 +239,17 @@ class _StoreScreenState extends State<StoreScreen> with Busy {
           if (s['description'] != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text('${s['description']}', style: const TextStyle(height: 1.4))),
           const SizedBox(height: 12),
           Row(children: [
-            Expanded(
-              child: FilledButton(
-                style: FilledButton.styleFrom(backgroundColor: _following ? Colors.white : color, foregroundColor: _following ? ink : Colors.white, side: _following ? const BorderSide(color: line, width: 1.5) : null),
-                onPressed: () => withAccount(context, 'para seguir a esta tienda', _follow),
-                child: Text(_following ? 'Siguiendo' : 'Seguir'),
+            // La dueña no se sigue a sí misma: ve su tienda como la ven los demás, sin ese botón.
+            if (!_mine(s))
+              Expanded(
+                child: FilledButton(
+                  style: FilledButton.styleFrom(backgroundColor: _following ? Colors.white : color, foregroundColor: _following ? ink : Colors.white, side: _following ? const BorderSide(color: line, width: 1.5) : null),
+                  onPressed: () => withAccount(context, 'para seguir a esta tienda', _follow),
+                  child: Text(_following ? 'Siguiendo' : 'Seguir'),
+                ),
               ),
-            ),
             if (s['whatsappNumber'] != null) ...[
-              const SizedBox(width: 10),
+              if (!_mine(s)) const SizedBox(width: 10),
               Expanded(
                 child: OutlinedButton.icon(
                   icon: const Icon(Icons.chat, color: whatsapp, size: 18),
