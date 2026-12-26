@@ -3,6 +3,7 @@ import 'dart:ui' show PlatformDispatcher;
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 // Paleta "Fucsia fiesta" de Ventigo (lienzo de marca, 2026-12-05): blanco, tinta y fucsia para EN VIVO y Separar.
@@ -234,6 +235,10 @@ class TopicTile extends StatelessWidget {
     );
   }
 }
+
+/// Para campos de precio o costo: cifras y hasta 2 decimales (ni negativos ni letras).
+final moneyInput = [FilteringTextInputFormatter.allow(RegExp(r'^\d{0,7}(\.\d{0,2})?'))];
+final intInput = [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(6)];
 
 String soles(Object? amount) {
   final v = double.tryParse('$amount') ?? 0;

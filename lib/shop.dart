@@ -5,11 +5,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'ads.dart' show BrandAdsScreen;
 import 'api.dart';
+import 'branches.dart';
+import 'filters.dart';
 import 'live.dart';
 import 'main.dart' show Busy;
 import 'social.dart' show showReportSheet, withAccount;
 import 'store.dart';
+import 'team.dart' show roleTag, showStoreSwitcher, storeCan, TeamScreen;
 import 'theme.dart';
 
 typedef Json = Map<String, dynamic>;
@@ -71,8 +75,8 @@ class PayTag extends StatelessWidget {
     final yape = method == 'YAPE';
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(color: yape ? yapeColor : plinColor, borderRadius: BorderRadius.circular(7)),
-      child: Text(yape ? 'Yape' : 'Plin', style: TextStyle(color: yape ? Colors.white : ink, fontWeight: FontWeight.w800, fontSize: 11)),
+      decoration: BoxDecoration(color: yape ? yapeColor : method == 'TRANSFER' ? line : plinColor, borderRadius: BorderRadius.circular(7)),
+      child: Text(payLabels[method] ?? 'Plin', style: TextStyle(color: yape ? Colors.white : ink, fontWeight: FontWeight.w800, fontSize: 11)),
     );
   }
 }
@@ -83,15 +87,15 @@ const paidStatuses = {'PAID', 'PROCESSING', 'SHIPPED', 'FULFILLED'};
 String? paidAt(Json o) => ((o['paymentAttempts'] as List?) ?? const []).cast<Json>().map((a) => a['reviewedAt'] as String?).nonNulls.firstOrNull;
 
 /// Lo cobrado hoy por medio de pago: pedidos pagados cuyo comprobante se confirmó hoy (hora del teléfono).
-/// Devuelve {'YAPE': (total, pedidos), 'PLIN': (total, pedidos)}.
+/// Devuelve {'YAPE': (total, pedidos), 'PLIN': …, 'TRANSFER': …}.
 Map<String, (num, int)> collectedToday(List<Json> orders, [DateTime? now]) {
   final today = DateUtils.dateOnly(now ?? DateTime.now());
-  final out = {'YAPE': (0 as num, 0), 'PLIN': (0 as num, 0)};
+  final out = {for (final m in payLabels.keys) m: (0 as num, 0)};
   for (final o in orders) {
     if (!paidStatuses.contains(o['status'])) continue;
     final at = DateTime.tryParse('${paidAt(o)}');
     if (at == null || DateUtils.dateOnly(at.toLocal()) != today) continue;
-    final m = o['paymentMethod'] == 'YAPE' ? 'YAPE' : 'PLIN';
+    final m = payLabels.containsKey(o['paymentMethod']) ? o['paymentMethod'] as String : 'PLIN';
     final (sum, n) = out[m]!;
     out[m] = (sum + (num.tryParse('${o['total']}') ?? 0), n + 1);
   }
@@ -147,11 +151,19 @@ class _ShopHomeState extends State<ShopHome> with Busy {
   bool _done = false;
   final _q = TextEditingController();
   Timer? _debounce;
+  List<Json> _categories = [];
+  String? _category;
+  PlaceAndPrice _place = (district: null, min: '', max: '');
+  bool get _filtering => _q.text.trim().isNotEmpty || _category != null || _place.district != null || _place.min.isNotEmpty || _place.max.isNotEmpty;
+  String _path([String? cursor]) => productsPath({'q': _q.text, 'categoryId': _category, 'district': _place.district, 'minPrice': _place.min, 'maxPrice': _place.max, 'cursor': cursor});
 
   @override
   void initState() {
     super.initState();
     _load();
+    fetchCategories().then((c) {
+      if (mounted) setState(() => _categories = c);
+    }, onError: (_) {});
   }
 
   @override
@@ -162,11 +174,9 @@ class _ShopHomeState extends State<ShopHome> with Busy {
   }
 
   Future<void> _load() => run(() async {
-        final q = _q.text.trim();
-        final r = await Future.wait([
-          api.request('GET', '/lives?mode=COMMERCE'),
-          api.request('GET', '/products${q.isEmpty ? '' : '?q=${Uri.encodeQueryComponent(q)}'}'),
-        ]);
+        final path = _path();
+        final r = await Future.wait([api.request('GET', '/lives?mode=COMMERCE'), api.request('GET', path)]);
+        if (path != _path()) return; // cambió el filtro mientras cargaba
         _lives = (r[0] as List).cast<Json>();
         final page = r[1] as Json;
         _products = (page['items'] as List).cast<Json>();
@@ -176,9 +186,9 @@ class _ShopHomeState extends State<ShopHome> with Busy {
 
   Future<void> _more() async {
     if (loading || _done) return;
-    final q = _q.text.trim();
-    final page = await api.request('GET', '/products?cursor=$_cursor${q.isEmpty ? '' : '&q=${Uri.encodeQueryComponent(q)}'}') as Json;
-    if (!mounted) return;
+    final path = _path(_cursor);
+    final page = await api.request('GET', path) as Json;
+    if (!mounted || path != _path(_cursor)) return;
     setState(() {
       _products.addAll((page['items'] as List).cast<Json>());
       _cursor = page['nextCursor'] as String?;
@@ -215,19 +225,54 @@ class _ShopHomeState extends State<ShopHome> with Busy {
                     enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
                   ),
                 ),
+                const SizedBox(height: 8),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(children: [
+                    ActionChip(
+                      avatar: const Icon(Icons.tune_rounded, size: 18),
+                      label: Text([
+                        _place.district ?? 'Distrito',
+                        if (_place.min.isNotEmpty && _place.max.isNotEmpty) 'S/ ${_place.min} a ${_place.max}'
+                        else if (_place.min.isNotEmpty) 'desde S/ ${_place.min}'
+                        else if (_place.max.isNotEmpty) 'hasta S/ ${_place.max}'
+                        else 'precio',
+                      ].join(' · ')),
+                      onPressed: () async {
+                        final picked = await showFilterSheet(context, _place);
+                        if (picked == null || !mounted) return;
+                        _place = picked;
+                        await _load();
+                      },
+                    ),
+                    if (_categories.isNotEmpty)
+                      for (final c in [<String, dynamic>{'id': null, 'name': 'Todo'}, ..._categories])
+                        Padding(
+                          padding: const EdgeInsets.only(left: 8),
+                          child: ChoiceChip(
+                            label: Text('${c['name']}'),
+                            selected: _category == c['id'],
+                            onSelected: (_) {
+                              _category = c['id'] as String?;
+                              _load();
+                            },
+                          ),
+                        ),
+                  ]),
+                ),
                 errorLine(context),
-                if (_lives.isNotEmpty && _q.text.trim().isEmpty) ...[
+                if (_lives.isNotEmpty && !_filtering) ...[
                   const SizedBox(height: 12),
                   Text('En vivo ahora', style: display(18)),
                   const SizedBox(height: 8),
                   for (final l in _lives) LiveCard(live: l),
                 ],
                 const SizedBox(height: 12),
-                Text(_q.text.trim().isEmpty ? 'Descubre' : 'Resultados', style: display(18)),
+                Text(_filtering ? 'Resultados' : 'Descubre', style: display(18)),
                 if (!loading && _products.isEmpty)
                   const Padding(
                     padding: EdgeInsets.symmetric(vertical: 32),
-                    child: Text('No encontramos productos. Prueba con otra palabra.', textAlign: TextAlign.center, style: TextStyle(color: muted)),
+                    child: Text('No encontramos productos. Prueba con otra palabra o cambia los filtros.', textAlign: TextAlign.center, style: TextStyle(color: muted)),
                   ),
               ]),
             ),
@@ -358,8 +403,23 @@ class _HoldsScreenState extends State<HoldsScreen> with Busy {
       if (delivery == null || !mounted) return;
     }
     final order = await Navigator.of(context).push<Json>(MaterialPageRoute(
-        builder: (_) => PaymentScreen(storeId: store['id'] as String, method: method, preview: g, delivery: delivery)));
+        builder: (_) => PaymentScreen(storeId: store['id'] as String, branchId: (g['branch'] as Map?)?['id'] as String?, couponCode: _codes[collectorName(g)], method: method, preview: g, delivery: delivery)));
     if (order != null) await _load();
+  }
+
+  final _codes = <String, String>{}; // cupón escrito por grupo
+
+  Future<void> _askCode(String key) async {
+    final c = TextEditingController(text: _codes[key] ?? '');
+    final code = await showDialog<String>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: const Text('Cupón de la sucursal'),
+        content: TextField(controller: c, autofocus: true, maxLength: 20, textCapitalization: TextCapitalization.characters, decoration: const InputDecoration(labelText: 'Código')),
+        actions: [TextButton(onPressed: () => Navigator.pop(d), child: const Text('Cancelar')), FilledButton(onPressed: () => Navigator.pop(d, c.text.trim().toUpperCase()), child: const Text('Usar'))],
+      ),
+    );
+    if (code != null && mounted) setState(() => code.isEmpty ? _codes.remove(key) : _codes[key] = code);
   }
 
   @override
@@ -367,7 +427,7 @@ class _HoldsScreenState extends State<HoldsScreen> with Busy {
         body: RefreshIndicator(
           onRefresh: _load,
           child: ListView(padding: const EdgeInsets.fromLTRB(16, 12, 16, 24), children: [
-            const Text('Cada separado se guarda el tiempo que ves abajo. Pagas a cada tienda directo por Yape o Plin.', style: TextStyle(color: muted)),
+            const Text('Cada separado se guarda el tiempo que ves abajo. Pagas a cada tienda directo, sin pasar por Ventigo.', style: TextStyle(color: muted)),
             errorLine(context),
             if (loading && _groups.isEmpty) const Padding(padding: EdgeInsets.all(32), child: Center(child: VentigoLoader())),
             if (!loading && _groups.isEmpty)
@@ -388,12 +448,13 @@ class _HoldsScreenState extends State<HoldsScreen> with Busy {
 
   Widget _group(Json g) {
     final store = g['store'] as Json, coupon = g['coupon'] as Json?;
+    final name = collectorName(g), methods = methodsOf(g), code = _codes[name];
     return Card(
       margin: const EdgeInsets.only(top: 14),
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Text('${store['name']}', style: display(18)),
+          Text(name, style: display(18)),
           for (final h in (g['holds'] as List).cast<Json>()) _hold(h),
           if (coupon != null)
             Container(
@@ -406,13 +467,24 @@ class _HoldsScreenState extends State<HoldsScreen> with Busy {
           const Divider(height: 24),
           if (g['discount'] != '0') _row('Descuento', '− ${soles(g['discount'])}', color: green),
           _row('Total', soles(g['total']), big: true),
+          if (g['hasCode'] == true)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                icon: const Icon(Icons.confirmation_number_outlined, size: 18),
+                label: Text(code == null ? 'Tengo un cupón' : 'Cupón $code · se descuenta al pagar'),
+                onPressed: () => _askCode(name),
+              ),
+            ),
           const SizedBox(height: 12),
-          if (store['yapeNumber'] != null) FilledButton(onPressed: loading ? null : () => _pay(g, 'YAPE'), child: const Text('Pagar con Yape')),
-          if (store['plinNumber'] != null) ...[
-            const SizedBox(height: 8),
-            OutlinedButton(onPressed: loading ? null : () => _pay(g, 'PLIN'), child: const Text('Pagar con Plin')),
+          for (final (i, m) in methods.indexed) ...[
+            if (i > 0) const SizedBox(height: 8),
+            if (i == 0)
+              FilledButton(onPressed: loading ? null : () => _pay(g, m), child: Text('Pagar con ${payLabels[m]}'))
+            else
+              OutlinedButton(onPressed: loading ? null : () => _pay(g, m), child: Text('Pagar con ${payLabels[m]}')),
           ],
-          if (store['yapeNumber'] == null && store['plinNumber'] == null)
+          if (methods.isEmpty)
             OutlinedButton.icon(
               icon: const Icon(Icons.chat, color: whatsapp),
               label: const Text('Coordinar el pago por WhatsApp'),
@@ -471,8 +543,8 @@ Widget _row(String label, String value, {bool big = false, Color color = ink}) =
 /// Crea el pedido (una vez, con clave de idempotencia) y guía el pago fuera de Ventigo:
 /// copiar el número de la tienda, pagar en Yape/Plin y subir la captura.
 class PaymentScreen extends StatefulWidget {
-  const PaymentScreen({super.key, this.storeId, this.method, this.preview, this.orderId, this.delivery});
-  final String? storeId, method, orderId;
+  const PaymentScreen({super.key, this.storeId, this.branchId, this.couponCode, this.method, this.preview, this.orderId, this.delivery});
+  final String? storeId, branchId, couponCode, method, orderId;
   final Json? preview, delivery;
   @override
   State<PaymentScreen> createState() => _PaymentScreenState();
@@ -490,7 +562,7 @@ class _PaymentScreenState extends State<PaymentScreen> with Busy {
     run(() async {
       _order = widget.orderId != null
           ? await api.request('GET', '/orders/${widget.orderId}') as Json
-          : await api.request('POST', '/orders', body: {'storeId': widget.storeId, 'method': widget.method, 'idempotencyKey': _key, 'delivery': ?widget.delivery}) as Json;
+          : await api.request('POST', '/orders', body: {'storeId': widget.storeId, 'branchId': ?widget.branchId, 'couponCode': ?widget.couponCode, 'method': widget.method, 'idempotencyKey': _key, 'delivery': ?widget.delivery}) as Json;
       refreshHolds();
     });
   }
@@ -527,12 +599,11 @@ class _PaymentScreenState extends State<PaymentScreen> with Busy {
   }
 
   Widget _pay(Json o) {
-    final store = o['store'] as Json;
-    final yape = o['paymentMethod'] == 'YAPE';
-    final number = (yape ? store['yapeNumber'] : store['plinNumber']) as String? ?? '';
+    final (:number, :name) = destinationOf(o);
+    final transfer = o['paymentMethod'] == 'TRANSFER', app = payLabels[o['paymentMethod']] ?? 'Plin';
     final until = DateTime.tryParse('${o['reservationExpiresAt']}');
     return ListView(padding: const EdgeInsets.all(20), children: [
-      Text('Paga ${soles(o['total'])} a ${store['name']}', style: display(24)),
+      Text('Paga ${soles(o['total'])} a ${collectorName(o)}', style: display(24)),
       const SizedBox(height: 8),
       Container(
         padding: const EdgeInsets.all(12),
@@ -544,12 +615,12 @@ class _PaymentScreenState extends State<PaymentScreen> with Busy {
         ),
       ),
       const SizedBox(height: 20),
-      Text('1. Copia el número de ${yape ? 'Yape' : 'Plin'}', style: const TextStyle(fontWeight: FontWeight.w700)),
+      Text(transfer ? '1. Copia el número de cuenta' : '1. Copia el número de $app', style: const TextStyle(fontWeight: FontWeight.w700)),
       const SizedBox(height: 8),
       Card(
         child: ListTile(
-          title: Text(number, style: display(22)),
-          subtitle: Text('${store['name']}'),
+          title: Text(number, style: display(transfer ? 18 : 22)),
+          subtitle: Text(transfer ? name : 'A nombre de $name'),
           trailing: IconButton(
             tooltip: 'Copiar número',
             icon: const Icon(Icons.copy),
@@ -560,8 +631,10 @@ class _PaymentScreenState extends State<PaymentScreen> with Busy {
           ),
         ),
       ),
+      if (o['payTo'] != null)
+        const Padding(padding: EdgeInsets.only(top: 6), child: Text('Antes de pagar, revisa que el nombre coincida. Si sale otro, no pagues y escríbele a la tienda.', style: TextStyle(color: muted, fontSize: 12))),
       const SizedBox(height: 16),
-      Text('2. Paga exactamente ${soles(o['total'])} en tu app de ${yape ? 'Yape' : 'Plin'}', style: const TextStyle(fontWeight: FontWeight.w700)),
+      Text(transfer ? '2. Transfiere exactamente ${soles(o['total'])} desde tu banco' : '2. Paga exactamente ${soles(o['total'])} en tu app de $app', style: const TextStyle(fontWeight: FontWeight.w700)),
       const SizedBox(height: 16),
       const Text('3. Sube la captura del pago', style: TextStyle(fontWeight: FontWeight.w700)),
       const SizedBox(height: 8),
@@ -621,7 +694,7 @@ class _OrderDetailState extends State<OrderDetail> {
         child: Padding(
           padding: const EdgeInsets.all(16),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Row(children: [Expanded(child: Text('${store['name']}', style: display(17))), OrderChip(status: status)]),
+            Row(children: [Expanded(child: Text(collectorName(o), style: display(17))), OrderChip(status: status)]),
             const SizedBox(height: 8),
             for (final i in (o['items'] as List).cast<Json>()) ...[
               _row('${i['titleSnapshot']}${i['option'] != null ? ' · ${i['option']}' : ''}', soles(i['lineTotal'])),
@@ -762,6 +835,16 @@ class _HoldSheetState extends State<_HoldSheet> with Busy {
   ];
   late final Map<String, int> _stock = {for (final v in (widget.product['variants'] as List?) ?? const []) '${v['label']}': v['stock'] as int};
   late final List<List<String>> _combos = variantCombos([for (final g in _groups) g.$2]);
+  // Sucursales de donde puede salir. En un LIVE la decide quien transmite.
+  late final List<Json> _branches = widget.liveId != null
+      ? const []
+      : [for (final b in (widget.product['branches'] ?? (widget.product['store'] as Map?)?['branches'] ?? const []) as List) Map<String, dynamic>.from(b as Map)];
+  late String? _branch = (_branches.where((b) => _branchStock(b['id'], null) > 0).firstOrNull ?? _branches.firstOrNull)?['id'] as String?;
+  int _branchStock(Object? id, String? label) => ((widget.product['branchStock'] as List?) ?? const [])
+      .cast<Map>()
+      .where((s) => s['branchId'] == id && (label == null || s['label'] == label))
+      .fold(0, (n, s) => n + (s['stock'] as int));
+  int _stockOf(String label) => _branch == null ? _stock[label] ?? 0 : _branchStock(_branch, label);
   late final List<String?> _pick = List.filled(_groups.length, null);
   int _photo = 0;
 
@@ -769,14 +852,14 @@ class _HoldSheetState extends State<_HoldSheet> with Busy {
 
   // ¿Queda algún [value] del grupo [i] con lo ya elegido en los demás grupos?
   bool _inStock(int i, String value, List<String?> pick) => _combos.any((c) =>
-      c[i] == value && (_stock[c.join(' / ')] ?? 0) > 0 && [for (var j = 0; j < c.length; j++) j == i || pick[j] == null || pick[j] == c[j]].every((ok) => ok));
+      c[i] == value && _stockOf(c.join(' / ')) > 0 && [for (var j = 0; j < c.length; j++) j == i || pick[j] == null || pick[j] == c[j]].every((ok) => ok));
 
   // Lo agotado se puede tocar: la hoja dice "Agotado en Rojo / M" y el botón queda apagado.
   void _choose(int i, String value) => setState(() => _pick[i] = _pick[i] == value ? null : value);
 
   Future<void> _hold() => run(() async {
         final nav = Navigator.of(context), messenger = ScaffoldMessenger.of(context);
-        final body = {'productId': widget.product['id'], if (_chosen != null) 'option': _chosen};
+        final body = {'productId': widget.product['id'], if (_chosen != null) 'option': _chosen, 'branchId': ?_branch};
         await api.request('POST', widget.liveId == null ? '/holds' : '/lives/${widget.liveId}/hold', body: body);
         refreshHolds();
         messenger.showSnackBar(SnackBar(
@@ -789,7 +872,9 @@ class _HoldSheetState extends State<_HoldSheet> with Busy {
     final p = widget.product, options = ((p['options'] as List?) ?? const []).cast<String>();
     final images = ((p['images'] as List?) ?? const []).cast<String>();
     final offer = widget.offer, chosen = _chosen;
-    final stock = _groups.isNotEmpty && chosen != null ? _stock[chosen] ?? 0 : p['stock'] as int? ?? 0;
+    final stock = _groups.isNotEmpty && chosen != null ? _stockOf(chosen) : _branch != null ? _branchStock(_branch, null) : p['stock'] as int? ?? 0;
+    final sale = _branches.where((b) => b['id'] == _branch).firstOrNull?['salePercent'] as int? ?? 0;
+    final price = livePrice(sale == 0 ? p : {...p, 'salePrice': ((num.tryParse('${p['price']}') ?? 0) * (100 - sale) / 100).toStringAsFixed(2)}, offer);
     return SafeArea(
       child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
@@ -837,8 +922,8 @@ class _HoldSheetState extends State<_HoldSheet> with Busy {
           ]),
           const SizedBox(height: 4),
           Row(children: [
-            Text(soles(offer?['offerPrice'] ?? p['price']), style: display(22)),
-            if (offer != null) ...[
+            Text(soles(price), style: display(22)),
+            if (price != p['price']) ...[
               const SizedBox(width: 8),
               Text(soles(p['price']), style: const TextStyle(color: muted, decoration: TextDecoration.lineThrough)),
             ],
@@ -847,6 +932,18 @@ class _HoldSheetState extends State<_HoldSheet> with Busy {
           ]),
           if ((p['description'] as String?)?.isNotEmpty ?? false)
             Padding(padding: const EdgeInsets.only(top: 6), child: Text('${p['description']}', style: const TextStyle(color: muted, fontSize: 14, height: 1.35))),
+          if ((p['store'] as Map?)?['district'] != null)
+            Padding(padding: const EdgeInsets.only(top: 6), child: Text('Se vende desde ${(p['store'] as Map)['district']}', style: const TextStyle(color: muted, fontSize: 13))),
+          if (_branches.length > 1) ...[
+            const SizedBox(height: 16),
+            const Text('¿De qué sucursal?', style: TextStyle(fontWeight: FontWeight.w700)),
+            const SizedBox(height: 8),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              for (final b in _branches) ChoiceChip(label: Text('${b['name']}'), selected: _branch == b['id'], onSelected: (_) => setState(() => _branch = b['id'] as String)),
+            ]),
+            if (_branches.firstWhere((b) => b['id'] == _branch)['address'] case final String a)
+              Padding(padding: const EdgeInsets.only(top: 6), child: Text(a, style: const TextStyle(color: muted, fontSize: 13))),
+          ],
           for (var i = 0; i < _groups.length; i++) ...[
             const SizedBox(height: 16),
             Text(_pick[i] == null ? _groups[i].$1 : '${_groups[i].$1}: ${_pick[i]}', style: const TextStyle(fontWeight: FontWeight.w700)),
@@ -877,6 +974,8 @@ class _HoldSheetState extends State<_HoldSheet> with Busy {
             stock > 0 ? 'Quedan $stock${_groups.isNotEmpty && chosen != null ? ' en $chosen' : ''}' : (chosen != null && _groups.isNotEmpty ? 'Agotado en $chosen' : 'Agotado'),
             style: TextStyle(color: stock > 0 ? muted : danger, fontSize: 13),
           ),
+          if (stock > 0 && options.isNotEmpty && chosen == null)
+            const Padding(padding: EdgeInsets.only(top: 6), child: Text('Elige una opción para separar', style: TextStyle(color: fucsiaDark, fontWeight: FontWeight.w700))),
           errorLine(context),
           const SizedBox(height: 16),
           FilledButton(
@@ -887,7 +986,7 @@ class _HoldSheetState extends State<_HoldSheet> with Busy {
                 : Text('Separar ${holdTime(widget.minutes)}'),
           ),
           const SizedBox(height: 6),
-          Text(widget.liveId == null ? 'Se reserva ${holdTime(widget.minutes)}. Pagas a la tienda por Yape o Plin.' : 'Nadie ve qué separaste. Pagas todo junto al final.',
+          Text(widget.liveId == null ? 'Se reserva ${holdTime(widget.minutes)}. Pagas directo a la tienda.' : 'Nadie ve qué separaste. Pagas todo junto al final.',
               textAlign: TextAlign.center, style: const TextStyle(color: muted, fontSize: 12)),
           if (p['storeChat'] is Map && (p['storeChat'] as Map)['whatsappNumber'] != null)
             TextButton.icon(
@@ -935,18 +1034,47 @@ class _SellerScreenState extends State<SellerScreen> with Busy {
     _load();
   }
 
+  Json? get _access => _store?['access'] as Json?;
+  bool _can(String p) => storeCan(_access, p);
+  /// Solo lleva algunas sucursales: cambia el stock de esas, no la tienda ni los productos.
+  bool get _scoped => ((_access?['branchIds'] as List?) ?? const []).isNotEmpty;
+  bool get _hasBranches => ((_store?['branches'] as List?) ?? const []).isNotEmpty;
+
   Future<void> _load() => run(() async {
         _store = await api.request('GET', '/stores/me') as Json?;
+        if (_store == null) {
+          // La tienda elegida ya no está (la quitaron del equipo) o nunca eligió: se toma la primera que tenga.
+          final mine = await api.request('GET', '/stores/mine') as Json;
+          final first = [...(mine['own'] as List), ...(mine['member'] as List).where((m) => (m as Json)['acceptedAt'] != null).map((m) => (m as Json)['store'])].firstOrNull as Json?;
+          if (first != null && first['id'] != api.store.value) {
+            await api.selectStore(first['id'] as String);
+            _store = await api.request('GET', '/stores/me') as Json?;
+          }
+          _invites = (mine['member'] as List).where((m) => (m as Json)['acceptedAt'] == null).length;
+        }
         if (_store != null) {
-          final r = await Future.wait([api.request('GET', '/products/mine'), api.request('GET', '/orders/store')]);
+          final r = await Future.wait([api.request('GET', '/products/mine'), if (_can('ORDERS')) api.request('GET', '/orders/store')]);
           _products = (r[0] as List).cast<Json>();
-          _orders = (r[1] as List).cast<Json>();
+          _orders = r.length > 1 ? (r[1] as List).cast<Json>() : [];
         }
         _loaded = true;
       });
 
+  int _invites = 0;
+
+  Future<void> _switchStore() async {
+    final r = await showStoreSwitcher(context, current: _store?['id'] as String?);
+    if (r == 'create' && mounted) {
+      final saved = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => const StoreForm(create: true)));
+      if (saved == true) api.user.value = {...?api.user.value, ...await api.request('GET', '/auth/me') as Json};
+      await _load();
+    } else if (r != null) {
+      await _load();
+    }
+  }
+
   Future<void> _editStore() async {
-    final saved = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => StoreForm(store: _store)));
+    final saved = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => StoreForm(store: _store, create: _store == null)));
     if (saved == true) {
       // Abrir tienda agrega el rol de vendedor: se refresca la sesión.
       api.user.value = {...?api.user.value, ...await api.request('GET', '/auth/me') as Json};
@@ -982,7 +1110,7 @@ class _SellerScreenState extends State<SellerScreen> with Busy {
 
   Future<void> _editProduct([Json? p]) async {
     final collections = {for (final x in _products) if (x['collection'] != null) '${x['collection']}'}.toList()..sort();
-    final saved = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => ProductForm(product: p, collections: collections)));
+    final saved = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => ProductForm(product: p, collections: collections, store: _store)));
     if (saved == true) await _load();
   }
 
@@ -991,10 +1119,39 @@ class _SellerScreenState extends State<SellerScreen> with Busy {
     final s = _store;
     final review = _orders.where((o) => o['status'] == 'PAYMENT_UNDER_REVIEW').length;
     return Scaffold(
-      appBar: AppBar(title: Text(s == null ? 'Vender' : '${s['name']}'), actions: [
-        if (s != null) IconButton(tooltip: 'Editar tienda', icon: const Icon(Icons.edit_outlined), onPressed: _editStore),
-      ]),
-      floatingActionButton: s == null
+      appBar: AppBar(
+        title: s == null
+            ? const Text('Vender')
+            : InkWell(
+                onTap: _switchStore,
+                child: Semantics(
+                  button: true,
+                  label: 'Tienda ${s['name']}. Cambiar de tienda',
+                  child: ExcludeSemantics(
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      Flexible(child: Text('${s['name']}', overflow: TextOverflow.ellipsis)),
+                      const Icon(Icons.arrow_drop_down_rounded),
+                    ]),
+                  ),
+                ),
+              ),
+        actions: [
+          if (s != null && (_can('TEAM_LIVE') || _access?['role'] == 'OWNER'))
+            IconButton(
+              tooltip: 'Equipo',
+              icon: const Icon(Icons.groups_outlined),
+              onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => TeamScreen(storeName: '${s['name']}'))),
+            ),
+          if (s != null && (_access?['role'] == 'OWNER' || _can('MONEY')) && !_scoped)
+            IconButton(
+              tooltip: 'Publicidad',
+              icon: const Icon(Icons.campaign_outlined),
+              onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const BrandAdsScreen())),
+            ),
+          if (s != null && _access?['role'] != 'PRESENTER' && !_scoped) IconButton(tooltip: 'Editar tienda', icon: const Icon(Icons.edit_outlined), onPressed: _editStore),
+        ],
+      ),
+      floatingActionButton: s == null || !_can('PRODUCTS') || _scoped
           ? null
           : FloatingActionButton.extended(
               backgroundColor: ink,
@@ -1016,13 +1173,26 @@ class _SellerScreenState extends State<SellerScreen> with Busy {
                   ),
                   const SizedBox(height: 24),
                   FilledButton(onPressed: _editStore, child: const Text('Abrir mi tienda')),
+                  if (_invites > 0) ...[
+                    const SizedBox(height: 12),
+                    OutlinedButton(onPressed: _switchStore, child: Text(_invites == 1 ? 'Te invitaron a una tienda' : 'Te invitaron a $_invites tiendas')),
+                  ],
                 ])
               : RefreshIndicator(
                   onRefresh: _load,
                   child: ListView(padding: const EdgeInsets.fromLTRB(16, 0, 16, 96), children: [
                     errorLine(context),
-                    if (s['verificationStatus'] != 'APPROVED') _verificationBanner(s),
-                    if (!offersDelivery(s))
+                    if (_access?['role'] != 'OWNER')
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: Row(children: [
+                          roleTag('${_access?['role']}'),
+                          const SizedBox(width: 8),
+                          Flexible(child: Text('Ayudas a @${(s['owner'] as Json?)?['username']}', style: const TextStyle(color: muted, fontSize: 13))),
+                        ]),
+                      ),
+                    if (s['verificationStatus'] != 'APPROVED' && _access?['role'] == 'OWNER') _verificationBanner(s),
+                    if (!offersDelivery(s) && !_hasBranches && _access?['role'] != 'PRESENTER')
                       Container(
                         margin: const EdgeInsets.only(bottom: 12),
                         padding: const EdgeInsets.all(12),
@@ -1030,6 +1200,7 @@ class _SellerScreenState extends State<SellerScreen> with Busy {
                         child: const Text('Configura tus entregas (recojo, delivery o envío) en ✏️ Editar tienda para que tus clientes elijan al pagar.',
                             style: TextStyle(fontSize: 13)),
                       ),
+                    if (_can('ORDERS')) ...[
                     Row(children: [
                       Text('Por confirmar', style: display(20)),
                       const SizedBox(width: 8),
@@ -1044,8 +1215,37 @@ class _SellerScreenState extends State<SellerScreen> with Busy {
                       },
                       child: Text('Ver todos los pedidos (${_orders.length})'),
                     ),
+                    ],
                     const SizedBox(height: 12),
-                    Row(children: [
+                    if (_access?['role'] != 'PRESENTER') ...[
+                      Row(children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            icon: const Icon(Icons.store_mall_directory_outlined),
+                            label: const Text('Sucursales'),
+                            onPressed: () async {
+                              await Navigator.of(context).push(MaterialPageRoute(builder: (_) => BranchesScreen(access: _access)));
+                              await _load();
+                            },
+                          ),
+                        ),
+                        if (_can('PAYMENTS') && !_scoped) ...[
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              icon: const Icon(Icons.account_balance_wallet_outlined),
+                              label: const Text('Pagos'),
+                              onPressed: () async {
+                                await Navigator.of(context).push(MaterialPageRoute(builder: (_) => PaymentsScreen(access: _access)));
+                                await _load();
+                              },
+                            ),
+                          ),
+                        ],
+                      ]),
+                      const SizedBox(height: 8),
+                    ],
+                    if (_can('PRODUCTS') && !_scoped) Row(children: [
                       Expanded(
                         child: OutlinedButton.icon(
                           icon: const Icon(Icons.palette_outlined),
@@ -1075,7 +1275,7 @@ class _SellerScreenState extends State<SellerScreen> with Busy {
                       onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => StoreScreen(slug: s['slug'] as String))),
                     ),
                     const SizedBox(height: 8),
-                    OutlinedButton.icon(
+                    if (_can('LIVE')) OutlinedButton.icon(
                       icon: const Icon(Icons.sensors),
                       label: const Text('Vender en vivo'),
                       onPressed: () => Navigator.of(context).push(MaterialPageRoute(fullscreenDialog: true, builder: (_) => const CreateScreen(commerce: true))),
@@ -1083,9 +1283,9 @@ class _SellerScreenState extends State<SellerScreen> with Busy {
                     const SizedBox(height: 20),
                     Row(children: [
                       Expanded(child: Text('Productos (${_products.length})', style: display(20))),
-                      if (_products.isNotEmpty) TextButton.icon(onPressed: () => _editProduct(), icon: const Icon(Icons.add_rounded), label: const Text('Agregar')),
+                      if (_products.isNotEmpty && _can('PRODUCTS') && !_scoped) TextButton.icon(onPressed: () => _editProduct(), icon: const Icon(Icons.add_rounded), label: const Text('Agregar')),
                     ]),
-                    if (_products.isEmpty)
+                    if (_products.isEmpty && _can('PRODUCTS') && !_scoped)
                       Container(
                         margin: const EdgeInsets.only(top: 10),
                         padding: const EdgeInsets.all(18),
@@ -1108,7 +1308,7 @@ class _SellerScreenState extends State<SellerScreen> with Busy {
                         title: Text('${p['title']}'),
                         subtitle: Text('${soles(p['price'])} · stock ${p['stock']}${(p['options'] as List).isEmpty ? '' : ' · ${(p['options'] as List).length} opciones'}'),
                         trailing: p['status'] == 'ACTIVE' ? null : const Text('Oculto', style: TextStyle(color: muted)),
-                        onTap: () => _editProduct(p),
+                        onTap: _can('PRODUCTS') ? () => _editProduct(p) : null,
                       ),
                   ]),
                 ),
@@ -1130,7 +1330,7 @@ String ago(Object? iso) {
 Widget storeOrderTile(BuildContext context, Json o, VoidCallback onBack) => ListTile(
       contentPadding: EdgeInsets.zero,
       title: Text('@${(o['buyer'] as Json)['username']} · ${soles(o['total'])}', style: const TextStyle(fontWeight: FontWeight.w600)),
-      subtitle: Text('${(o['items'] as List).length} producto(s) · ${ago(o['createdAt'])}'),
+      subtitle: Text([if (o['branch'] != null) '${(o['branch'] as Map)['name']}', '${(o['items'] as List).length} producto(s)', ago(o['createdAt'])].join(' · ')),
       trailing: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.end, children: [
         PayTag(method: o['paymentMethod'] as String?),
         const SizedBox(height: 4),
@@ -1152,7 +1352,7 @@ class StoreOrdersScreen extends StatefulWidget {
 
 class _StoreOrdersScreenState extends State<StoreOrdersScreen> with Busy {
   late List<Json> _orders = widget.orders;
-  String? _status, _method; // null = todos
+  String? _status, _method, _branch; // null = todos
 
   static const _filters = [
     ('Por confirmar', {'PAYMENT_UNDER_REVIEW'}),
@@ -1167,9 +1367,10 @@ class _StoreOrdersScreenState extends State<StoreOrdersScreen> with Busy {
 
   @override
   Widget build(BuildContext context) {
-    final today = collectedToday(_orders);
+    final today = collectedToday([for (final o in _orders) if (_branch == null || (o['branch'] as Map?)?['name'] == _branch) o]);
     final statuses = _filters.firstWhere((f) => f.$1 == _status, orElse: () => ('', const <String>{})).$2;
-    final shown = _orders.where((o) => (statuses.isEmpty || statuses.contains(o['status'])) && (_method == null || o['paymentMethod'] == _method)).toList();
+    final shown = _orders.where((o) => (statuses.isEmpty || statuses.contains(o['status'])) && (_method == null || o['paymentMethod'] == _method) && (_branch == null || (o['branch'] as Map?)?['name'] == _branch)).toList();
+    final branches = {for (final o in _orders) if (o['branch'] != null) '${(o['branch'] as Map)['name']}'}.toList()..sort();
     Widget half(String m) => Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             PayTag(method: m),
@@ -1190,10 +1391,11 @@ class _StoreOrdersScreenState extends State<StoreOrdersScreen> with Busy {
             child: Padding(
               padding: const EdgeInsets.all(14),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                const Text('Cobrado hoy', style: TextStyle(color: muted, fontWeight: FontWeight.w700)),
-                Text(soles(today['YAPE']!.$1 + today['PLIN']!.$1), style: display(26)),
+                Text(_branch == null ? 'Cobrado hoy' : 'Cobrado hoy · $_branch', style: const TextStyle(color: muted, fontWeight: FontWeight.w700)),
+                Text(soles(today.values.fold<num>(0, (n, x) => n + x.$1)), style: display(26)),
                 const SizedBox(height: 8),
                 Row(children: [half('YAPE'), half('PLIN')]),
+                if (today['TRANSFER']!.$2 > 0) Padding(padding: const EdgeInsets.only(top: 8), child: Row(children: [half('TRANSFER')])),
                 const SizedBox(height: 6),
                 const Text('Solo suma pagos que ya confirmaste.', style: TextStyle(color: muted, fontSize: 12)),
               ]),
@@ -1207,13 +1409,25 @@ class _StoreOrdersScreenState extends State<StoreOrdersScreen> with Busy {
               for (final (label, _) in _filters) chip(label, _status == label, () => _status = label),
             ]),
           ),
-          Row(children: [
-            const Text('Medio:', style: TextStyle(fontWeight: FontWeight.w700)),
-            const SizedBox(width: 8),
-            chip('Todos', _method == null, () => _method = null),
-            chip('Yape', _method == 'YAPE', () => _method = 'YAPE'),
-            chip('Plin', _method == 'PLIN', () => _method = 'PLIN'),
-          ]),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(children: [
+              const Text('Medio:', style: TextStyle(fontWeight: FontWeight.w700)),
+              const SizedBox(width: 8),
+              chip('Todos', _method == null, () => _method = null),
+              for (final MapEntry(:key, :value) in payLabels.entries) chip(value, _method == key, () => _method = key),
+            ]),
+          ),
+          if (branches.length > 1)
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(children: [
+                const Text('Sucursal:', style: TextStyle(fontWeight: FontWeight.w700)),
+                const SizedBox(width: 8),
+                chip('Todas', _branch == null, () => _branch = null),
+                for (final b in branches) chip(b, _branch == b, () => _branch = b),
+              ]),
+            ),
           errorLine(context),
           if (shown.isEmpty) const Padding(padding: EdgeInsets.all(24), child: Text('No hay pedidos con ese filtro', textAlign: TextAlign.center, style: TextStyle(color: muted))),
           for (final o in shown) storeOrderTile(context, o, _load),
@@ -1343,8 +1557,10 @@ class _StoreDocumentsScreenState extends State<StoreDocumentsScreen> with Busy {
 }
 
 class StoreForm extends StatefulWidget {
-  const StoreForm({super.key, this.store});
+  const StoreForm({super.key, this.store, this.create = false});
   final Json? store;
+  /// Abre una tienda nueva (otra empresa) en vez de editar la elegida.
+  final bool create;
   @override
   State<StoreForm> createState() => _StoreFormState();
 }
@@ -1361,6 +1577,8 @@ class _StoreFormState extends State<StoreForm> with Busy {
   late final _shippingFee = TextEditingController(text: '${widget.store?['shippingFee'] ?? ''}');
   late bool _offersPickup = widget.store?['pickupAddress'] != null, _offersDelivery = widget.store?['deliveryFee'] != null;
   late bool _offersShipping = widget.store?['shippingFee'] != null;
+  late String? _district = widget.store?['district'] as String?;
+  late final bool _canPay = widget.create || storeCan(widget.store?['access'] as Json?, 'PAYMENTS');
 
   Future<void> _save() => run(() async {
         final nav = Navigator.of(context);
@@ -1368,9 +1586,10 @@ class _StoreFormState extends State<StoreForm> with Busy {
         // La gente escribe "987 654 321", "+51 987-654-321" o "S/ 5,00": se limpia antes de enviar.
         String? phone(TextEditingController c) => v(c)?.replaceAll(RegExp(r'[^\d+]'), '');
         String? fee(TextEditingController c) => v(c)?.replaceAll(',', '.').replaceAll(RegExp(r'[^\d.]'), '');
-        await api.request('PUT', '/stores/me', body: {
+        final saved = await api.request(widget.create ? 'POST' : 'PUT', widget.create ? '/stores' : '/stores/me', body: {
           'name': _name.text.trim(),
           if (v(_desc) != null) 'description': v(_desc),
+          if (_district != null || widget.store?['district'] != null) 'district': _district,
           if (phone(_yape) != null) 'yapeNumber': phone(_yape),
           if (phone(_plin) != null) 'plinNumber': phone(_plin),
           if (phone(_wa) != null) 'whatsappNumber': phone(_wa),
@@ -1378,24 +1597,29 @@ class _StoreFormState extends State<StoreForm> with Busy {
           'deliveryFee': _offersDelivery ? (fee(_deliveryFee) ?? '0') : null,
           'deliveryArea': _offersDelivery ? v(_deliveryArea) : null,
           'shippingFee': _offersShipping ? (fee(_shippingFee) ?? '0') : null,
-        });
+        }) as Json;
+        if (widget.create) await api.selectStore(saved['id'] as String); // se sigue trabajando con la tienda nueva
         nav.pop(true);
       });
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: Text(widget.store == null ? 'Abrir tienda' : 'Editar tienda')),
+        appBar: AppBar(title: Text(widget.create ? 'Abrir tienda' : 'Editar tienda')),
         body: ListView(padding: const EdgeInsets.all(20), children: [
           TextField(controller: _name, maxLength: 60, decoration: const InputDecoration(labelText: 'Nombre de la tienda')),
           const SizedBox(height: 8),
           TextField(controller: _desc, maxLength: 300, maxLines: 2, decoration: const InputDecoration(labelText: 'Qué vendes (opcional)')),
           const SizedBox(height: 8),
+          districtField(_district, (v) => _district = v, label: 'Distrito (tus clientes filtran por él)'),
+          const SizedBox(height: 16),
           const Text('Cómo te pagan', style: TextStyle(fontWeight: FontWeight.w700)),
           const Text('El dinero va directo a tu cuenta. Ventigo no cobra por ti.', style: TextStyle(color: muted, fontSize: 13)),
           const SizedBox(height: 12),
-          TextField(controller: _yape, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Celular de Yape')),
+          // Sin permiso de cobros (administrador), Yape y Plin se ven pero no se cambian.
+          TextField(controller: _yape, enabled: _canPay, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Celular de Yape')),
           const SizedBox(height: 12),
-          TextField(controller: _plin, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Celular de Plin (opcional)')),
+          TextField(controller: _plin, enabled: _canPay, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Celular de Plin (opcional)')),
+          if (!_canPay) const Padding(padding: EdgeInsets.only(top: 6), child: Text('Solo la dueña o quien tenga permiso de cobros cambia Yape y Plin.', style: TextStyle(color: muted, fontSize: 12))),
           const SizedBox(height: 12),
           TextField(controller: _wa, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'WhatsApp para coordinar entregas')),
           const SizedBox(height: 20),
@@ -1407,13 +1631,13 @@ class _StoreFormState extends State<StoreForm> with Busy {
           SwitchListTile(contentPadding: EdgeInsets.zero, value: _offersDelivery, onChanged: (v) => setState(() => _offersDelivery = v), title: const Text('Delivery')),
           if (_offersDelivery)
             Row(children: [
-              Expanded(child: TextField(controller: _deliveryFee, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Costo (S/)', hintText: '0 = gratis'))),
+              Expanded(child: TextField(controller: _deliveryFee, inputFormatters: moneyInput, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Costo (S/)', hintText: '0 = gratis'))),
               const SizedBox(width: 12),
               Expanded(flex: 2, child: TextField(controller: _deliveryArea, maxLength: 120, decoration: const InputDecoration(labelText: 'Zona', hintText: 'Lima Metropolitana'))),
             ]),
           SwitchListTile(contentPadding: EdgeInsets.zero, value: _offersShipping, onChanged: (v) => setState(() => _offersShipping = v), title: const Text('Envío a provincia (agencia)')),
           if (_offersShipping)
-            TextField(controller: _shippingFee, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Costo del envío (S/)', hintText: '0 = gratis')),
+            TextField(controller: _shippingFee, inputFormatters: moneyInput, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Costo del envío (S/)', hintText: '0 = gratis')),
           errorLine(context),
           const SizedBox(height: 20),
           submit(widget.store == null ? 'Abrir mi tienda' : 'Guardar', () async {
@@ -1441,8 +1665,10 @@ class _Group {
 }
 
 class ProductForm extends StatefulWidget {
-  const ProductForm({super.key, this.product, this.collections = const []});
+  const ProductForm({super.key, this.product, this.collections = const [], this.store});
   final Json? product;
+  /// Tienda elegida, con sus sucursales. Sin ella (desde un LIVE) se pide al abrir.
+  final Json? store;
   /// Pestañas que la tienda ya usa, para elegir con un toque.
   final List<String> collections;
   @override
@@ -1457,6 +1683,8 @@ class _ProductFormState extends State<ProductForm> with Busy {
   late final _price = TextEditingController(text: '${widget.product?['price'] ?? ''}');
   late final _stock = TextEditingController(text: '${widget.product?['stock'] ?? '1'}');
   late bool _active = widget.product == null || widget.product!['status'] == 'ACTIVE';
+  late String? _category = widget.product?['categoryId'] as String?;
+  List<Json> _categories = [];
   // Fotos en orden (la primera es la portada): String = ya guardada, XFile = nueva.
   late final List<Object> _photos = [...((widget.product?['images'] as List?) ?? const []).cast<String>()];
   // Un producto viejo con tallas sueltas entra como el grupo "Talla".
@@ -1469,9 +1697,34 @@ class _ProductFormState extends State<ProductForm> with Busy {
     for (final v in (widget.product?['variants'] as List?) ?? const []) '${v['label']}': TextEditingController(text: '${v['stock']}'),
   };
 
+  late Json? _store = widget.store;
+  List<Json> get _branches => ((_store?['branches'] as List?) ?? const []).cast<Json>();
+  bool get _scoped => (((_store?['access'] as Map?)?['branchIds'] as List?) ?? const []).isNotEmpty;
+  // Stock de cada sucursal, por «sucursal|combinación» (combinación vacía = sin variantes).
+  late final Map<String, TextEditingController> _branchStocks = {
+    for (final s in ((widget.product?['branchStock'] as List?) ?? const []).cast<Map>()) '${s['branchId']}|${s['label']}': TextEditingController(text: '${s['stock']}'),
+  };
+  TextEditingController _branchStockOf(Object? id, String label) => _branchStocks.putIfAbsent('$id|$label', () => TextEditingController(text: '0'));
+  int _labelTotal(String label) => _branches.isEmpty
+      ? int.tryParse((label.isEmpty ? _stock : _stockOf(label)).text.trim()) ?? 0
+      : _branches.fold(0, (n, b) => n + (int.tryParse(_branchStockOf(b['id'], label).text.trim()) ?? 0));
+
+  @override
+  void initState() {
+    super.initState();
+    fetchCategories().then((c) {
+      if (mounted) setState(() => _categories = c);
+    }, onError: (_) {});
+    if (_store == null) {
+      api.request('GET', '/stores/me').then((s) {
+        if (mounted) setState(() => _store = s as Json?);
+      }, onError: (_) {});
+    }
+  }
+
   @override
   void dispose() {
-    for (final c in [_title, _desc, _collection, _price, _stock, ..._stocks.values]) {
+    for (final c in [_title, _desc, _collection, _price, _stock, ..._stocks.values, ..._branchStocks.values]) {
       c.dispose();
     }
     for (final g in _groups) {
@@ -1483,7 +1736,7 @@ class _ProductFormState extends State<ProductForm> with Busy {
   List<_Group> get _filled => _groups.where((g) => g.values.isNotEmpty).toList();
   List<String> get _labels => _filled.isEmpty ? const [] : variantCombos([for (final g in _filled) g.values]).map((c) => c.join(' / ')).toList();
   TextEditingController _stockOf(String label) => _stocks.putIfAbsent(label, () => TextEditingController(text: '0'));
-  int get _total => _labels.fold(0, (n, l) => n + (int.tryParse(_stockOf(l).text) ?? 0));
+  int get _total => _labels.fold(0, (n, l) => n + _labelTotal(l));
 
   Future<void> _addPhotos() async {
     final room = _maxPhotos - _photos.length;
@@ -1515,6 +1768,14 @@ class _ProductFormState extends State<ProductForm> with Busy {
     }
     await run(() async {
       final nav = Navigator.of(context);
+      final branchStock = [
+        for (final b in _branches)
+          for (final l in _labels.isEmpty ? const [''] : _labels) {'branchId': b['id'], if (l.isNotEmpty) 'label': l, 'stock': int.tryParse(_branchStockOf(b['id'], l).text.trim()) ?? 0},
+      ];
+      if (_scoped) {
+        await api.request('PATCH', '/products/${widget.product!['id']}', body: {'branchStock': branchStock});
+        return nav.pop(true);
+      }
       final photos = await Future.wait(_photos.map((x) async => x is XFile ? await api.uploadMedia('product', x.path) : x as String));
       final labels = _labels;
       final body = {
@@ -1522,11 +1783,13 @@ class _ProductFormState extends State<ProductForm> with Busy {
         if (_desc.text.trim().isNotEmpty) 'description': _desc.text.trim(),
         // Solo si hay o hubo pestaña: un servidor sin este campo no rechaza el producto.
         if (_collection.text.trim().isNotEmpty || widget.product?['collection'] != null) 'collection': _collection.text.trim().isEmpty ? null : _collection.text.trim(),
+        if (_category != null || widget.product?['categoryId'] != null) 'categoryId': _category,
         'price': _price.text.trim().replaceAll(',', '.'),
-        'stock': labels.isEmpty ? int.tryParse(_stock.text.trim()) ?? 0 : _total,
+        'stock': labels.isEmpty ? _labelTotal('') : _total,
+        if (branchStock.isNotEmpty) 'branchStock': branchStock,
         'options': <String>[],
         'variantGroups': [for (final g in _filled) {'name': g.name.text.trim(), 'values': g.values}],
-        if (labels.isNotEmpty) 'variants': [for (final l in labels) {'label': l, 'stock': int.tryParse(_stockOf(l).text.trim()) ?? 0}],
+        if (labels.isNotEmpty) 'variants': [for (final l in labels) {'label': l, 'stock': _labelTotal(l)}],
         'photos': photos,
         'status': _active ? 'ACTIVE' : 'DRAFT',
       };
@@ -1626,9 +1889,55 @@ class _ProductFormState extends State<ProductForm> with Busy {
         ]),
       );
 
+  Widget _stockField(String label, TextEditingController c, {String? semantics}) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(children: [
+          Expanded(child: Text(label, style: const TextStyle(fontSize: 15))),
+          SizedBox(
+            width: 96,
+            child: Semantics(
+              label: 'Stock de ${semantics ?? label}',
+              child: TextField(
+                controller: c,
+                keyboardType: TextInputType.number,
+                textAlign: TextAlign.center,
+                onChanged: (_) => setState(() {}),
+                decoration: const InputDecoration(isDense: true, hintText: '0'),
+              ),
+            ),
+          ),
+        ]),
+      );
+
+  /// Cuánto tiene cada sucursal, por combinación si el producto tiene variantes.
+  List<Widget> _branchStockFields(List<String> labels) => [
+        const SizedBox(height: 16),
+        Row(children: [
+          Expanded(child: Text('Stock por sucursal', style: display(16))),
+          Text('Total: ${labels.isEmpty ? _labelTotal('') : _total}', style: const TextStyle(fontWeight: FontWeight.w700)),
+        ]),
+        for (final l in labels.isEmpty ? const [''] : labels) ...[
+          if (l.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 10), child: Text(l, style: const TextStyle(fontWeight: FontWeight.w700))),
+          for (final b in _branches) _stockField('${b['name']}', _branchStockOf(b['id'], l), semantics: '${l.isEmpty ? '' : '$l en '}${b['name']}'),
+        ],
+      ];
+
   @override
   Widget build(BuildContext context) {
     final labels = _labels;
+    if (_scoped) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Stock')),
+        body: ListView(padding: const EdgeInsets.all(20), children: [
+          Text(_title.text, style: display(20)),
+          const Text('Llevas algunas sucursales: cambias el stock de las tuyas.', style: TextStyle(color: muted, fontSize: 13)),
+          ..._branchStockFields(labels),
+          errorLine(context),
+          const SizedBox(height: 12),
+          submit('Guardar', widget.product == null ? null : _save),
+        ]),
+      );
+    }
     return Scaffold(
       appBar: AppBar(title: Text(widget.product == null ? 'Nuevo producto' : 'Editar producto')),
       body: ListView(keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag, padding: const EdgeInsets.all(20), children: [
@@ -1678,12 +1987,19 @@ class _ProductFormState extends State<ProductForm> with Busy {
               ChoiceChip(label: Text(c), selected: _collection.text.trim() == c, onSelected: (_) => setState(() => _collection.text = c)),
           ]),
         const SizedBox(height: 8),
+        if (_categories.isNotEmpty)
+          DropdownButtonFormField<String?>(
+            initialValue: _category,
+            decoration: const InputDecoration(labelText: 'Categoría'),
+            items: [const DropdownMenuItem(value: null, child: Text('Sin categoría')), for (final c in _categories) DropdownMenuItem(value: c['id'] as String, child: Text('${c['name']}'))],
+            onChanged: (v) => setState(() => _category = v),
+          ),
         const SizedBox(height: 8),
         Row(children: [
-          Expanded(child: TextField(controller: _price, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Precio (S/)'))),
-          if (labels.isEmpty) ...[
+          Expanded(child: TextField(controller: _price, inputFormatters: moneyInput, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Precio (S/)'))),
+          if (labels.isEmpty && _branches.isEmpty) ...[
             const SizedBox(width: 12),
-            Expanded(child: TextField(controller: _stock, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Stock'))),
+            Expanded(child: TextField(controller: _stock, inputFormatters: intInput, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Stock'))),
           ],
         ]),
         const SizedBox(height: 20),
@@ -1701,33 +2017,15 @@ class _ProductFormState extends State<ProductForm> with Busy {
                   onPressed: () => setState(() => _groups.add(_Group(name == 'Otra' ? '' : name))),
                 ),
           ]),
-        if (labels.isNotEmpty) ...[
+        if (_branches.isNotEmpty) ..._branchStockFields(labels),
+        if (labels.isNotEmpty && _branches.isEmpty) ...[
           const SizedBox(height: 16),
           Row(children: [
             Expanded(child: Text('Stock por combinación', style: display(16))),
             Text('Total: $_total', style: const TextStyle(fontWeight: FontWeight.w700)),
           ]),
           const SizedBox(height: 4),
-          for (final l in labels)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 4),
-              child: Row(children: [
-                Expanded(child: Text(l, style: const TextStyle(fontSize: 15))),
-                SizedBox(
-                  width: 96,
-                  child: Semantics(
-                    label: 'Stock de $l',
-                    child: TextField(
-                      controller: _stockOf(l),
-                      keyboardType: TextInputType.number,
-                      textAlign: TextAlign.center,
-                      onChanged: (_) => setState(() {}),
-                      decoration: const InputDecoration(isDense: true, hintText: '0'),
-                    ),
-                  ),
-                ),
-              ]),
-            ),
+          for (final l in labels) _stockField(l, _stockOf(l)),
         ],
         SwitchListTile(contentPadding: EdgeInsets.zero, value: _active, onChanged: (v) => setState(() => _active = v), title: const Text('Visible en mi tienda')),
         errorLine(context),
@@ -1803,15 +2101,16 @@ class _StoreOrderScreenState extends State<StoreOrderScreen> with Busy {
           Expanded(
             child: Text(
               paidStatuses.contains(status)
-                  ? 'Pagado con ${o['paymentMethod'] == 'YAPE' ? 'Yape' : 'Plin'}${paidAt(o) == null ? '' : ' · confirmado ${ago(paidAt(o))}'}'
-                  : 'Paga con ${o['paymentMethod'] == 'YAPE' ? 'Yape' : 'Plin'}',
+                  ? 'Pagado con ${payLabels[o['paymentMethod']] ?? 'Plin'}${paidAt(o) == null ? '' : ' · confirmado ${ago(paidAt(o))}'}'
+                  : 'Paga con ${payLabels[o['paymentMethod']] ?? 'Plin'}',
               style: const TextStyle(fontWeight: FontWeight.w700),
             ),
           ),
         ]),
+        if (o['branch'] != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text('Sucursal ${(o['branch'] as Map)['name']}', style: const TextStyle(color: muted))),
         const SizedBox(height: 12),
         for (final i in (o['items'] as List).cast<Json>()) _row('${i['titleSnapshot']}${i['option'] != null ? ' · ${i['option']}' : ''}', soles(i['lineTotal'])),
-        if (o['discount'] != '0') _row('Cupón del LIVE', '− ${soles(o['discount'])}', color: green),
+        if (o['discount'] != '0') _row('Cupón', '− ${soles(o['discount'])}', color: green),
         const Divider(height: 20),
         if ((num.tryParse('${o['shippingFee'] ?? 0}') ?? 0) > 0) _row(deliveryLabels[o['deliveryMethod']] ?? 'Envío', soles(o['shippingFee'])),
         _row('Debe pagarte', soles(o['total']), big: true),
@@ -1824,7 +2123,7 @@ class _StoreOrderScreenState extends State<StoreOrderScreen> with Busy {
           const SizedBox(height: 8),
           ClipRRect(borderRadius: BorderRadius.circular(14), child: Image.network(attempt!['evidenceUrl'] as String, errorBuilder: (_, _, _) => const Text('No se pudo cargar la imagen'))),
           const SizedBox(height: 6),
-          const Text('Confirma solo si el dinero ya está en tu Yape/Plin. Una captura se puede falsificar.', style: TextStyle(color: muted, fontSize: 12)),
+          const Text('Confirma solo si el dinero ya está en tu cuenta. Una captura se puede falsificar.', style: TextStyle(color: muted, fontSize: 12)),
         ],
         errorLine(context),
         const SizedBox(height: 16),
@@ -1898,15 +2197,27 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
   }
 
   bool get _needsAddress => _method != 'PICKUP';
-  bool get _valid =>
-      !_needsAddress ||
-      (_name.text.trim().length >= 2 && RegExp(r'^\+?\d{9,15}$').hasMatch(_phone.text.trim()) && _line.text.trim().length >= 5 && _district.text.trim().length >= 2 && _city.text.trim().length >= 2);
+  String get _cleanPhone => _phone.text.replaceAll(RegExp(r'[\s-]'), '');
+  String? _error;
+
+  /// Lo primero que falta, en palabras. null = todo listo.
+  String? get _missing {
+    if (!_needsAddress) return null;
+    if (_name.text.trim().length < 2) return 'Escribe quién recibe el pedido';
+    if (!RegExp(r'^\+?\d{9,15}$').hasMatch(_cleanPhone)) return 'Escribe un celular válido, por ejemplo 987 654 321';
+    if (_line.text.trim().length < 5) return 'Escribe la dirección con calle y número';
+    if (_district.text.trim().length < 2) return 'Escribe el distrito';
+    if (_city.text.trim().length < 2) return 'Escribe la ciudad';
+    return null;
+  }
 
   void _done() {
+    final missing = _missing;
+    if (missing != null) return setState(() => _error = missing);
     final address = _needsAddress
         ? {
             'name': _name.text.trim(),
-            'phone': _phone.text.trim(),
+            'phone': _cleanPhone,
             'line': _line.text.trim(),
             'district': _district.text.trim(),
             'city': _city.text.trim(),
@@ -1923,14 +2234,17 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
     final fee = num.parse('${_fees[_method]}');
     Widget field(TextEditingController c, String label, {TextInputType? type}) => Padding(
           padding: const EdgeInsets.only(top: 10),
-          child: TextField(controller: c, keyboardType: type, onChanged: (_) => setState(() {}), decoration: InputDecoration(labelText: label, isDense: true)),
+          child: TextField(controller: c, keyboardType: type, onChanged: (_) => setState(() => _error = null), decoration: InputDecoration(labelText: label, isDense: true)),
         );
     return Scaffold(
       appBar: AppBar(title: const Text('¿Cómo lo recibes?')),
       body: ListView(padding: const EdgeInsets.all(16), children: [
         RadioGroup<String>(
           groupValue: _method,
-          onChanged: (v) => setState(() => _method = v!),
+          onChanged: (v) => setState(() {
+            _method = v!;
+            _error = null;
+          }),
           child: Column(children: [
         for (final MapEntry(key: m, value: f) in _fees.entries)
           Card(
@@ -1966,7 +2280,8 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
         _row('Productos', soles(widget.subtotal)),
         _row(deliveryLabels[_method]!, fee == 0 ? 'Gratis' : soles(fee)),
         const SizedBox(height: 16),
-        FilledButton(onPressed: _valid ? _done : null, child: const Text('Continuar al pago')),
+        if (_error != null) Padding(padding: const EdgeInsets.only(bottom: 12), child: Semantics(liveRegion: true, child: Text(_error!, style: const TextStyle(color: danger, fontWeight: FontWeight.w600)))),
+        FilledButton(onPressed: _done, child: const Text('Continuar al pago')),
       ]),
     );
   }

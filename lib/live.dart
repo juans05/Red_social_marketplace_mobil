@@ -3,19 +3,158 @@ import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:livekit_client/livekit_client.dart' as lk;
 import 'package:socket_io_client/socket_io_client.dart' as io;
+import 'ads.dart' show CreatorAdsScreen, LiveAdCard;
 import 'api.dart';
+import 'branches.dart';
+import 'challenges.dart';
 import 'communities.dart';
 import 'main.dart' show Busy, requireAccount;
 import 'shop.dart';
-import 'social.dart' show publishVideoFlow, BlocksScreen, FriendsScreen, showReportSheet, withAccount;
+import 'social.dart' show publishVideoFlow, BlocksScreen, FriendsScreen, hasRole, showReportSheet, withAccount;
 import 'theme.dart';
 
 typedef Json = Map<String, dynamic>;
 
-void openLive(BuildContext context, String id) =>
-    Navigator.of(context).push(MaterialPageRoute(fullscreenDialog: true, builder: (_) => LiveViewerScreen(liveId: id)));
+/// Abre un LIVE y deja deslizar a los demás que están al aire. [lives]: la fila «En vivo ahora» de Inicio, en su orden;
+/// sin ella (tienda, enlace, aviso) se pide la lista y sigue después de este.
+void openLive(BuildContext context, String id, {List<Json>? lives}) =>
+    Navigator.of(context).push(MaterialPageRoute(fullscreenDialog: true, builder: (_) => LiveSwiper(firstId: id, lives: lives)));
+
+/// Orden al deslizar: la fila de Inicio tal cual (el tocado queda en su lugar y los anteriores, a la derecha);
+/// sin ella, solo el tocado y luego se suma el resto.
+List<String> swipeOrder(String first, List<Json>? lives) {
+  final ids = [for (final l in lives ?? const <Json>[]) l['id'] as String];
+  if (!ids.contains(first)) ids.insert(0, first);
+  return ids;
+}
+
+/// LIVE uno al lado del otro: a la izquierda el siguiente, a la derecha el anterior. Solo el de pantalla cuenta
+/// como espectador; el siguiente se precarga y el anterior se suelta a los 10 s (lo hace [LiveViewerScreen]).
+class LiveSwiper extends StatefulWidget {
+  const LiveSwiper({super.key, required this.firstId, this.lives});
+  final String firstId;
+  final List<Json>? lives;
+  @override
+  State<LiveSwiper> createState() => _LiveSwiperState();
+}
+
+class _LiveSwiperState extends State<LiveSwiper> {
+  static const _storage = FlutterSecureStorage();
+  static const _hintKey = 'live_swipe_hint';
+  late final List<String> _ids = swipeOrder(widget.firstId, widget.lives);
+  late int _current;
+  late final PageController _pages;
+  bool _hint = false;
+  Timer? _hintTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _current = _ids.indexOf(widget.firstId);
+    _pages = PageController(initialPage: _current);
+    if (widget.lives == null) _refresh();
+    _storage.read(key: _hintKey).then((v) {
+      if (v == null && mounted) {
+        setState(() => _hint = true);
+        _hintTimer = Timer(const Duration(seconds: 3), _hideHint);
+      }
+    }).catchError((_) {});
+  }
+
+  @override
+  void dispose() {
+    _hintTimer?.cancel();
+    _pages.dispose();
+    super.dispose();
+  }
+
+  void _hideHint() {
+    if (!_hint) return;
+    _hintTimer?.cancel();
+    if (_ids.length > 1) _storage.write(key: _hintKey, value: '1').catchError((_) {}); // solo si se llegó a ver
+    if (mounted) setState(() => _hint = false);
+  }
+
+  /// Suma al final los LIVE que empezaron mientras se miraba (la API solo da los que están al aire).
+  Future<void> _refresh() async {
+    try {
+      final r = (await api.request('GET', '/lives') as List).cast<Json>();
+      if (!mounted) return;
+      setState(() {
+        for (final l in r) {
+          if (!_ids.contains(l['id'])) _ids.add(l['id'] as String);
+        }
+      });
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // Con el teclado abierto no se desliza (catálogo, Bolsa y regalos son hojas encima: ya lo bloquean).
+    final typing = MediaQuery.viewInsetsOf(context).bottom > 0;
+    return Stack(children: [
+      PageView.builder(
+        controller: _pages,
+        allowImplicitScrolling: true, // deja construido el de cada lado: el siguiente se precarga
+        physics: typing ? const NeverScrollableScrollPhysics() : null,
+        itemCount: _ids.length + 1,
+        onPageChanged: (i) {
+          _hideHint();
+          setState(() => _current = i);
+          if (i == _ids.length) _refresh();
+        },
+        itemBuilder: (_, i) => i == _ids.length
+            ? const _NoMoreLives()
+            : LiveViewerScreen(key: ValueKey(_ids[i]), liveId: _ids[i], active: i == _current, preload: i == _current + 1),
+      ),
+      if (_hint && _ids.length > 1)
+        IgnorePointer(
+          child: Align(
+            alignment: const Alignment(0, -0.15),
+            child: _glass(
+              const Column(mainAxisSize: MainAxisSize.min, children: [
+                Icon(Icons.arrow_back_rounded, color: Colors.white, size: 30),
+                SizedBox(height: 6),
+                Text('Desliza a la izquierda\npara ver otro LIVE', textAlign: TextAlign.center, style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
+              ]),
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+              radius: 18,
+            ),
+          ),
+        ),
+    ]);
+  }
+}
+
+/// Después del último LIVE al aire.
+class _NoMoreLives extends StatelessWidget {
+  const _NoMoreLives();
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        backgroundColor: ink,
+        body: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(32),
+            child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+              const Icon(Icons.arrow_back_rounded, color: Colors.white70, size: 36),
+              const SizedBox(height: 16),
+              Text('Ya viste todos los LIVE de ahora', textAlign: TextAlign.center, style: display(24, color: Colors.white)),
+              const SizedBox(height: 8),
+              const Text('Sigue a tus tiendas y te avisamos cuando empiecen.', textAlign: TextAlign.center, style: TextStyle(color: Colors.white70)),
+              const SizedBox(height: 24),
+              FilledButton(
+                style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: ink, minimumSize: const Size(200, 48)),
+                onPressed: () => Navigator.of(context).popUntil((r) => r.isFirst),
+                child: const Text('Volver al inicio'),
+              ),
+            ]),
+          ),
+        ),
+      );
+}
 
 /// Tarjeta de un LIVE de venta con el producto que está mostrando.
 class LiveCard extends StatelessWidget {
@@ -88,7 +227,11 @@ mixin LiveRoom<T extends StatefulWidget> on State<T> {
   String get liveId;
   io.Socket? socket;
   lk.Room? room;
-  Json? live, pinned, offer, game, result;
+  Json? live, offer, game, result;
+  Json? challenge; // reto del LIVE: uno a la vez; al cerrarse se ve unos segundos
+  /// Vitrina: productos encendidos, el último primero. [pinned] es el primero («lo quiero» sin número).
+  List<Json> showcase = [];
+  Json? get pinned => showcase.firstOrNull;
   final chat = <Json>[];
   int viewers = 0;
   bool ended = false;
@@ -98,7 +241,7 @@ mixin LiveRoom<T extends StatefulWidget> on State<T> {
   Json? notice, heldPill; // aviso privado de «Comenta y es tuyo» y pastilla «Alguien separó»
   Json? bigGift; // regalo grande en el centro de la pantalla unos segundos
   int yapaCount = 0; // pedidos que van para la yapa
-  Timer? _noticeTimer, _pillTimer, _giftTimer;
+  Timer? _noticeTimer, _pillTimer, _giftTimer, _challengeTimer;
   lk.LocalVideoTrack? preview; // cámara ya abierta antes de empezar: se ve al instante mientras conecta
   bool _previewPublished = false;
 
@@ -113,15 +256,37 @@ mixin LiveRoom<T extends StatefulWidget> on State<T> {
   int get yapaGoal => live?['mode'] == 'COMMERCE' ? ((live?['settings'] as Map?)?['yapaGoal'] as int? ?? 0) : 0;
   String get yapaPrize => ((live?['settings'] as Map?)?['yapaPrize'] as String?) ?? '';
 
+  /// Tiendas y sucursales que venden en este LIVE.
+  List<Json> get sellers => [for (final s in (live?['sellers'] as List?) ?? const []) Map<String, dynamic>.from(s as Map)];
+
+  /// Quien mira deslizando: solo el LIVE en pantalla tiene sonido y calidad alta; el de al lado se precarga.
+  bool get focused => true;
+
   Future<void> connectRoom() async {
+    await loadRoom();
+    connectSocket();
+  }
+
+  /// Detalle y chat del LIVE, sin entrar a la sala (no cuenta como espectador).
+  Future<void> loadRoom() async {
+    final chatFuture = api.request('GET', '/lives/$liveId/chat')..ignore(); // a la vez que el detalle
     final l = live = await api.request('GET', '/lives/$liveId') as Json;
-    pinned = l['pinned'] as Json?;
+    showcase = showcaseOf(l);
     offer = l['offer'] as Json?;
     game = l['game'] as Json?;
+    challenge = l['challenge'] as Json?;
     viewers = l['viewers'] as int? ?? 0;
     yapaCount = l['yapaCount'] as int? ?? 0;
-    ended = l['status'] == 'ENDED';
-    chat.addAll(((await api.request('GET', '/lives/$liveId/chat')) as List).cast<Json>());
+    ended = ended || l['status'] == 'ENDED';
+    final c = ((await chatFuture) as List).cast<Json>();
+    chat
+      ..clear()
+      ..addAll(c);
+  }
+
+  /// Entra a la sala del chat: desde aquí cuenta como espectador.
+  void connectSocket() {
+    if (socket != null) return;
     final s = socket = liveSocket(liveId);
     void on(String ev, void Function(dynamic) f) => s.on(ev, (d) {
           if (mounted) setState(() => f(d));
@@ -141,7 +306,7 @@ mixin LiveRoom<T extends StatefulWidget> on State<T> {
       if (chat.length > 60) chat.removeAt(0);
     });
     on('chat_removed', (d) => chat.removeWhere((m) => m['id'] == (d as Map)['id']));
-    on('pinned', (d) => pinned = Map<String, dynamic>.from(d as Map));
+    on('showcase', (d) => showcase = [for (final p in d as List) Map<String, dynamic>.from(p as Map)]);
     on('offer', (d) => offer = d == null ? null : Map<String, dynamic>.from(d as Map));
     on('game', (d) {
       game = Map<String, dynamic>.from(d as Map);
@@ -152,10 +317,19 @@ mixin LiveRoom<T extends StatefulWidget> on State<T> {
     on('yapa', (d) => yapaCount = (d as Map)['count'] as int? ?? yapaCount);
     on('stock', (d) {
       final m = d as Map;
-      if (pinned?['id'] == m['productId']) pinned = {...pinned!, 'stock': m['stock']};
+      showcase = [for (final p in showcase) p['id'] == m['productId'] ? {...p, 'stock': m['stock']} : p];
       if (offer != null && (offer!['product'] as Map)['id'] == m['productId'] && m['offerUnitsLeft'] != null) offer = {...offer!, 'unitsLeft': m['offerUnitsLeft']};
     });
     on('ended', (_) => ended = true);
+    on('sellers', (d) => live = {...?live, 'sellers': d});
+    on('challenge', (d) {
+      final c = challenge = Map<String, dynamic>.from(d as Map);
+      _challengeTimer?.cancel();
+      if (c['status'] == 'PENDING' || c['status'] == 'ACCEPTED') return;
+      _challengeTimer = Timer(Duration(seconds: c['status'] == 'DONE' ? 10 : 5), () {
+        if (mounted && challenge?['id'] == c['id']) setState(() => challenge = null);
+      });
+    });
     on('gift', (d) {
       final g = Map<String, dynamic>.from(d as Map);
       final n = g['count'] as int? ?? 1;
@@ -177,9 +351,14 @@ mixin LiveRoom<T extends StatefulWidget> on State<T> {
         if (mounted) setState(() => heldPill = null);
       });
     });
-    ticker = Timer.periodic(const Duration(seconds: 1), (_) {
+    ticker ??= Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted) setState(() {});
     });
+  }
+
+  void disconnectSocket() {
+    socket?.dispose();
+    socket = null;
   }
 
   /// Estado actual del LIVE (producto en pantalla, oferta, trivia, opciones), por si se perdió algún aviso.
@@ -189,9 +368,10 @@ mixin LiveRoom<T extends StatefulWidget> on State<T> {
       if (!mounted) return;
       setState(() {
         live = {...?live, ...l};
-        pinned = l['pinned'] as Json?;
+        showcase = showcaseOf(l);
         offer = l['offer'] as Json?;
         game = l['game'] as Json?;
+        challenge = l['challenge'] as Json?;
         viewers = l['viewers'] as int? ?? viewers;
         yapaCount = l['yapaCount'] as int? ?? yapaCount;
         ended = ended || l['status'] == 'ENDED';
@@ -201,9 +381,9 @@ mixin LiveRoom<T extends StatefulWidget> on State<T> {
 
   /// Conecta el video de LiveKit. Sin claves configuradas el LIVE sigue (chat, productos), solo sin imagen.
   /// [token]: el que ya se pidió al crear el LIVE (ahorra una vuelta). [track]: la cámara ya abierta.
-  Future<void> connectVideo({bool publish = false, lk.CameraPosition camera = lk.CameraPosition.front, Json? token, lk.LocalVideoTrack? track}) async {
+  Future<void> connectVideo({bool publish = false, lk.CameraPosition camera = lk.CameraPosition.front, FutureOr<Json>? token, lk.LocalVideoTrack? track}) async {
     try {
-      final t = token ?? await api.request('POST', '/lives/$liveId/token') as Json;
+      final t = token != null ? await token : await api.request('POST', '/lives/$liveId/token') as Json;
       final r = room = lk.Room(roomOptions: const lk.RoomOptions(adaptiveStream: true, dynacast: true));
       r.addListener(_onRoom);
       await r.connect(t['url'] as String, t['token'] as String);
@@ -223,7 +403,28 @@ mixin LiveRoom<T extends StatefulWidget> on State<T> {
   }
 
   void _onRoom() {
+    applyFocus();
     if (mounted) setState(() {});
+  }
+
+  /// Sin foco: sin sonido y en la calidad más baja. Solo sobre pistas ya suscritas (antes LiveKit no lo envía).
+  void applyFocus() {
+    for (final p in room?.remoteParticipants.values ?? const <lk.RemoteParticipant>[]) {
+      for (final pub in p.audioTrackPublications) {
+        if (pub.subscribed) focused ? pub.enable() : pub.disable();
+      }
+      for (final pub in p.videoTrackPublications) {
+        if (pub.subscribed) pub.setVideoQuality(focused ? lk.VideoQuality.HIGH : lk.VideoQuality.LOW);
+      }
+    }
+  }
+
+  void disconnectVideo() {
+    final r = room;
+    room = null;
+    r?.removeListener(_onRoom);
+    r?.disconnect();
+    r?.dispose();
   }
 
   lk.VideoTrack? get videoTrack {
@@ -243,11 +444,10 @@ mixin LiveRoom<T extends StatefulWidget> on State<T> {
     _noticeTimer?.cancel();
     _pillTimer?.cancel();
     _giftTimer?.cancel();
+    _challengeTimer?.cancel();
     chatText.dispose();
-    socket?.dispose();
-    room?.removeListener(_onRoom);
-    room?.disconnect();
-    room?.dispose();
+    disconnectSocket();
+    disconnectVideo();
     if (!_previewPublished) preview?.dispose(); // si se publicó, la apaga la sala al desconectar
   }
 
@@ -352,7 +552,7 @@ mixin LiveRoom<T extends StatefulWidget> on State<T> {
       'SOLD_OUT' => ('Se agotó $title', <Widget>[]),
       'ALREADY' => ('Ya lo separaste: está en tu Bolsa', <Widget>[]),
       'LIMIT' => ('Ya tienes 10 separados. Paga o quita alguno', <Widget>[]),
-      'OWN' => ('Es un producto de tu tienda', <Widget>[]),
+      'OWN' => ('Es de tu tienda. Para probar la compra, entra con otra cuenta', <Widget>[]),
       'BUSY' => ('Un momento: estamos separando lo anterior', <Widget>[]),
       'NO_PRODUCT' => ('Escribe el número del producto: lo ves en el Catálogo', <Widget>[]),
       _ => ('Ese número no está en esta tienda', <Widget>[]),
@@ -539,14 +739,23 @@ mixin LiveRoom<T extends StatefulWidget> on State<T> {
   }
 }
 
-Widget roundAction(IconData icon, String label, VoidCallback onTap, {int badge = 0}) => Semantics(
+/// [loading]: espera al servidor; gira en lugar del ícono y no se puede volver a tocar.
+/// Productos encendidos a la vez (el backend apaga el más antiguo pasado el tope).
+const maxShowcase = 6;
+
+/// Vitrina del detalle del LIVE; un servidor sin vitrina manda solo el producto en pantalla.
+List<Json> showcaseOf(Json l) => [for (final p in (l['showcase'] as List?) ?? [if (l['pinned'] != null) l['pinned']]) Map<String, dynamic>.from(p as Map)];
+
+Widget roundAction(IconData icon, String label, VoidCallback onTap, {int badge = 0, bool loading = false}) => Semantics(
       button: true,
-      label: label,
+      label: loading ? '$label, cargando' : label,
       child: InkWell(
-        onTap: onTap,
+        onTap: loading ? null : onTap,
         customBorder: const CircleBorder(),
         child: _glass(
-          Badge(isLabelVisible: badge > 0, label: Text('$badge'), backgroundColor: fucsia, textColor: ink, child: Icon(icon, color: Colors.white)),
+          loading
+              ? const SizedBox(width: 24, height: 24, child: Padding(padding: EdgeInsets.all(2), child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white)))
+              : Badge(isLabelVisible: badge > 0, label: Text('$badge'), backgroundColor: fucsia, textColor: ink, child: Icon(icon, color: Colors.white)),
           padding: const EdgeInsets.all(12),
           radius: 999,
         ),
@@ -555,32 +764,76 @@ Widget roundAction(IconData icon, String label, VoidCallback onTap, {int badge =
 
 // ======================= Ver un LIVE =======================
 
+/// [active]: es el LIVE en pantalla (chat, sonido, cuenta como espectador). [preload]: es el siguiente al deslizar:
+/// se conecta el video por detrás, sin sonido y en calidad baja. Si deja de ser alguno de los dos, el video
+/// sigue conectado 10 s más por si la persona vuelve.
 class LiveViewerScreen extends StatefulWidget {
-  const LiveViewerScreen({super.key, required this.liveId});
+  const LiveViewerScreen({super.key, required this.liveId, this.active = true, this.preload = false});
   final String liveId;
+  final bool active, preload;
   @override
   State<LiveViewerScreen> createState() => _LiveViewerScreenState();
 }
 
 class _LiveViewerScreenState extends State<LiveViewerScreen> with LiveRoom {
+  Future<Json>? _early; // permiso de video pedido al abrir
   @override
   String get liveId => widget.liveId;
+  @override
+  bool get focused => widget.active;
   String? _error;
-  bool _answering = false, _chatOpen = false; // si la vendedora apagó los comentarios, se abren con un botón
+  bool _answering = false, _chatOpen = false, _catalogLoading = false; // si la vendedora apagó los comentarios, se abren con un botón
+  bool _video = false; // video pedido (conectando o conectado)
+  Timer? _release;
+  final _rail = PageController(viewportFraction: 0.85);
+  int _railPage = 0;
 
   @override
   void initState() {
     super.initState();
-    connectRoom().then((_) {
-      if (!ended) connectVideo();
-      if (mounted) setState(() {});
+    if (widget.active || widget.preload) {
+      _early = api.request('POST', '/lives/${widget.liveId}/token').then((t) => t as Json)..ignore(); // si falla, se ve al conectar
+    }
+    loadRoom().then((_) {
+      if (mounted) setState(_focusChanged);
     }).catchError((Object e) {
       if (mounted) setState(() => _error = errorText(e));
     });
   }
 
   @override
+  void didUpdateWidget(LiveViewerScreen old) {
+    super.didUpdateWidget(old);
+    if (live != null && (old.active != widget.active || old.preload != widget.preload)) {
+      if (widget.active && !old.active) loadRoom().then((_) => mounted ? setState(() {}) : null, onError: (_) {}); // chat al día
+      _focusChanged();
+    }
+  }
+
+  void _focusChanged() {
+    widget.active ? connectSocket() : disconnectSocket();
+    _release?.cancel();
+    if (widget.active || widget.preload) {
+      if (!_video && !ended) {
+        _video = true;
+        videoError = null;
+        connectVideo(token: _early);
+        _early = null; // una sola vez: al volver se pide uno nuevo
+      }
+    } else if (_video) {
+      _release = Timer(const Duration(seconds: 10), () {
+        if (!mounted) return;
+        _video = false;
+        setState(disconnectVideo);
+      });
+    }
+    applyFocus();
+  }
+
+  @override
   void dispose() {
+    _release?.cancel();
+    _rail.dispose();
     disposeRoom();
     super.dispose();
   }
@@ -600,7 +853,16 @@ class _LiveViewerScreenState extends State<LiveViewerScreen> with LiveRoom {
   }
 
   Future<void> _catalog() async {
-    final items = ((await api.request('GET', '/lives/$liveId/catalog')) as List).cast<Json>();
+    setState(() => _catalogLoading = true);
+    final List<Json> items;
+    try {
+      items = ((await api.request('GET', '/lives/$liveId/catalog')) as List).cast<Json>();
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorText(e))));
+      return;
+    } finally {
+      if (mounted) setState(() => _catalogLoading = false);
+    }
     if (!mounted) return;
     await showModalBottomSheet<void>(
       context: context,
@@ -648,13 +910,28 @@ class _LiveViewerScreenState extends State<LiveViewerScreen> with LiveRoom {
               heldPillLayer(),
               const Spacer(),
               if (game != null) _gameCard(),
+              if (challenge != null)
+                ChallengeCard(key: ValueKey(challenge!['id']), challenge: challenge!, isHost: live?['isHost'] == true)
+              else if (!ended && opt('acceptsChallenges', false) && live?['isHost'] != true)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: FilledButton(
+                      style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: ink, minimumSize: const Size(0, 44), padding: const EdgeInsets.symmetric(horizontal: 16)),
+                      onPressed: () => api.user.value == null ? requireAccount(context, 'para lanzar un reto') : showChallengeSheet(context, liveId, (live?['host'] as Map?)?['username'] as String?),
+                      child: const Text('🎯 Lanzar un reto'),
+                    ),
+                  ),
+                ),
               if (ended)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 12),
                   child: _glass(const Text('El LIVE terminó. Lo que separaste sigue en tu Bolsa.', style: TextStyle(color: Colors.white)), padding: const EdgeInsets.all(12), radius: 14),
                 ),
               if (opt('showChat') || _chatOpen) ConstrainedBox(constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.28), child: chatLayer()),
-              if (commerce && pinned != null) ...[const SizedBox(height: 10), _productCard(pinned!)],
+              if (!ended && widget.active) LiveAdCard(liveId: liveId),
+              if (commerce && !ended && showcase.isNotEmpty) ...[const SizedBox(height: 10), _showcaseRail()],
               noticeLayer(),
               const SizedBox(height: 10),
               Row(children: [
@@ -666,7 +943,7 @@ class _LiveViewerScreenState extends State<LiveViewerScreen> with LiveRoom {
                 ],
                 if (commerce) ...[
                   const SizedBox(width: 8),
-                  roundAction(Icons.grid_view_rounded, 'Catálogo', _catalog),
+                  roundAction(Icons.grid_view_rounded, 'Catálogo', _catalog, loading: _catalogLoading),
                   const SizedBox(width: 8),
                   ValueListenableBuilder(
                     valueListenable: holdsCount,
@@ -682,9 +959,41 @@ class _LiveViewerScreenState extends State<LiveViewerScreen> with LiveRoom {
     );
   }
 
+  // Vitrina abajo: se desliza de derecha a izquierda. Encima del video el gesto sigue cambiando de LIVE.
+  Widget _showcaseRail() {
+    if (showcase.length == 1) return _productCard(showcase.first);
+    final page = _railPage.clamp(0, showcase.length - 1);
+    return Column(children: [
+      SizedBox(
+        height: 84,
+        child: PageView.builder(
+          controller: _rail,
+          padEnds: false,
+          itemCount: showcase.length,
+          onPageChanged: (i) => setState(() => _railPage = i),
+          itemBuilder: (_, i) => Padding(padding: const EdgeInsets.only(right: 8), child: _productCard(showcase[i])),
+        ),
+      ),
+      const SizedBox(height: 6),
+      ExcludeSemantics(
+        child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+          for (var i = 0; i < showcase.length; i++)
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 200),
+              margin: const EdgeInsets.symmetric(horizontal: 2),
+              width: i == page ? 14 : 5,
+              height: 5,
+              decoration: BoxDecoration(color: i == page ? Colors.white : Colors.white54, borderRadius: BorderRadius.circular(3)),
+            ),
+        ]),
+      ),
+    ]);
+  }
+
   Widget _productCard(Json p) {
     final o = offer != null && (offer!['product'] as Map)['id'] == p['id'] && DateTime.parse(offer!['endsAt'] as String).isAfter(DateTime.now()) ? offer : null;
     final stock = p['stock'] as int? ?? 0;
+    final price = livePrice(p, o), seller = sellerLabel(p, sellers.length);
     return Container(
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(18)),
@@ -695,7 +1004,7 @@ class _LiveViewerScreenState extends State<LiveViewerScreen> with LiveRoom {
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(children: [
               // Número para «lo quiero 3» (solo si la vendedora usa «Separar comentando»).
-              if (commentToHold && p['code'] != null)
+              if (p['code'] != null && (commentToHold || showcase.length > 1))
                 Container(
                   margin: const EdgeInsets.only(right: 6),
                   padding: const EdgeInsets.symmetric(horizontal: 5),
@@ -705,15 +1014,15 @@ class _LiveViewerScreenState extends State<LiveViewerScreen> with LiveRoom {
               Expanded(child: Text('${p['title']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600))),
             ]),
             Row(children: [
-              Text(soles(o?['offerPrice'] ?? p['price']), style: display(17)),
-              if (o != null) ...[const SizedBox(width: 6), Text(soles(p['price']), style: const TextStyle(color: muted, decoration: TextDecoration.lineThrough, fontSize: 12))],
+              Text(soles(price), style: display(17)),
+              if (price != p['price']) ...[const SizedBox(width: 6), Text(soles(p['price']), style: const TextStyle(color: muted, decoration: TextDecoration.lineThrough, fontSize: 12))],
             ]),
-            Text(stock > 0 ? 'Quedan $stock' : 'Agotado', style: TextStyle(color: stock > 0 ? muted : danger, fontSize: 12)),
+            Text('${stock > 0 ? 'Quedan $stock' : 'Agotado'}${seller == null ? '' : ' · $seller'}', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: stock > 0 ? muted : danger, fontSize: 12)),
           ]),
         ),
         FilledButton(
           style: FilledButton.styleFrom(backgroundColor: fucsia, foregroundColor: ink, minimumSize: const Size(96, 44)),
-          onPressed: stock == 0 || api.user.value == null || ended ? null : () => _hold(p),
+          onPressed: stock == 0 || ended ? null : () => api.user.value == null ? requireAccount(context, 'para separar') : _hold(p),
           child: const Text('Separar'),
         ),
       ]),
@@ -735,7 +1044,7 @@ class _LiveViewerScreenState extends State<LiveViewerScreen> with LiveRoom {
         Row(children: [
           const Icon(Icons.quiz_outlined, size: 18),
           const SizedBox(width: 6),
-          Text(r == null ? 'Trivia · gana ${g['prizePercent']}% en esta tienda' : 'Resultado', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+          Text(r == null ? 'Trivia · gana ${g['prizePercent']}% en ${g['storeName'] ?? 'esta tienda'}' : 'Resultado', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
           const Spacer(),
           if (r == null) Text('${rest.inSeconds.clamp(0, 99)} s', style: display(16, color: rest.inSeconds <= 3 ? danger : ink)),
         ]),
@@ -759,7 +1068,7 @@ class _LiveViewerScreenState extends State<LiveViewerScreen> with LiveRoom {
           Padding(
             padding: const EdgeInsets.only(top: 10),
             child: Text(
-              won ? '¡Acertaste! Ganaste ${r['prizePercent']}% de descuento en tus separados de esta tienda.' : mine == null ? '${r['winners']} persona(s) acertaron.' : 'Esta vez no. ¡Atento a la próxima!',
+              won ? '¡Acertaste! Ganaste ${r['prizePercent']}% de descuento en tus separados de ${g['storeName'] ?? 'esta tienda'}.' : mine == null ? '${r['winners']} persona(s) acertaron.' : 'Esta vez no. ¡Atento a la próxima!',
               textAlign: TextAlign.center,
               style: TextStyle(color: won ? green : muted, fontWeight: FontWeight.w600),
             ),
@@ -865,18 +1174,20 @@ class _GiftSheetState extends State<_GiftSheet> with Busy {
 
 /// Catálogo del LIVE con su estado. Quien mira separa; quien transmite lo muestra en pantalla.
 class CatalogSheet extends StatelessWidget {
-  const CatalogSheet({super.key, required this.items, required this.onTap, this.host = false});
+  const CatalogSheet({super.key, required this.items, required this.onTap, this.trailing, this.title = 'Catálogo'});
   final List<Json> items;
   final void Function(Json) onTap;
-  final bool host;
+  /// Quien transmite: el interruptor de la vitrina en lugar del estado.
+  final Widget Function(Json)? trailing;
+  final String title;
 
-  static const _states = {'OFFER': ('Oferta', fucsia, ink), 'ON_SCREEN': ('En pantalla', ink, Colors.white), 'UPCOMING': ('Próximo', line, ink), 'SHOWN': ('Ya mostrado', line, muted)};
+  static const _states = {'OFFER': ('Oferta', fucsia, ink), 'ON_SCREEN': ('En vitrina', ink, Colors.white), 'UPCOMING': ('Próximo', line, ink), 'SHOWN': ('Ya mostrado', line, muted)};
 
   @override
   Widget build(BuildContext context) => SizedBox(
         height: MediaQuery.sizeOf(context).height * 0.7,
         child: Column(children: [
-          Text('Catálogo', style: display(20)),
+          Text(title, style: display(20)),
           const SizedBox(height: 8),
           Expanded(
             child: items.isEmpty
@@ -887,18 +1198,19 @@ class CatalogSheet extends StatelessWidget {
                         leading: productImage(p, w: 48, h: 60, radius: 10),
                         title: Text('${p['code'] != null ? '${p['code']} · ' : ''}${p['title']}', maxLines: 1, overflow: TextOverflow.ellipsis),
                         subtitle: Row(children: [
-                          Text(soles(p['offerPrice'] ?? p['price']), style: const TextStyle(fontWeight: FontWeight.w700, color: ink)),
+                          Text(soles(livePrice(p, {'offerPrice': ?p['offerPrice']})), style: const TextStyle(fontWeight: FontWeight.w700, color: ink)),
                           const SizedBox(width: 8),
-                          Text('stock ${p['stock']}', style: const TextStyle(fontSize: 12)),
+                          Flexible(child: Text('stock ${p['stock']}${(p['seller'] as Map?)?['branchName'] == null ? '' : ' · ${sellerLabel(p, 2)}'}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12))),
                         ]),
-                        trailing: Builder(builder: (_) {
-                          final (label, bg, fg) = _states[p['state']] ?? ('', line, ink);
-                          return Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                            decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(999)),
-                            child: Text(host && p['state'] != 'ON_SCREEN' ? 'Mostrar' : label, style: TextStyle(color: host && p['state'] != 'ON_SCREEN' ? ink : fg, fontWeight: FontWeight.w700, fontSize: 12)),
-                          );
-                        }),
+                        trailing: trailing?.call(p) ??
+                            Builder(builder: (_) {
+                              final (label, bg, fg) = _states[p['state']] ?? ('', line, ink);
+                              return Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(999)),
+                                child: Text(label, style: TextStyle(color: fg, fontWeight: FontWeight.w700, fontSize: 12)),
+                              );
+                            }),
                         onTap: () => onTap(p),
                       ),
                   ]),
@@ -964,12 +1276,18 @@ class _CreateScreenState extends State<CreateScreen> with Busy {
   late bool _commerce = widget.commerce;
   String _audience = 'PUBLIC'; // amigos y súper amigos: solo LIVE social
   // Opciones del LIVE elegidas antes de empezar (las mismas del botón ⋯ durante la transmisión).
-  static const _defaultOpts = {'commentToHold': true, 'announce': true, 'showHolds': false, 'showChat': true};
+  static const _defaultOpts = {'commentToHold': true, 'announce': true, 'showHolds': false, 'showChat': true, 'acceptsChallenges': false};
   final _opts = Map<String, bool>.of(_defaultOpts);
   final _keyword = TextEditingController(); // vacía = las palabras de siempre
   ({int goal, String prize}) _yapa = (goal: 0, prize: '');
   int _holdMinutes = 30;
   int? _credits;
+  // Tiendas con las que puede vender en LIVE: las suyas y donde presenta o administra con permiso de LIVE.
+  List<Json> _sellStores = [];
+  List<String> _selling = []; // claves elegidas, en orden: la primera pone los minutos
+  List<Json> get _chosen => [for (final k in _selling) ..._sellStores.where((x) => sellerKey(x) == k)];
+  Json? get _sellStore => _chosen.firstOrNull;
+  bool get _canYapa => _chosen.isEmpty || _chosen.any((x) => x['yapa'] != false);
   lk.LocalVideoTrack? _cam;
   var _pos = lk.CameraPosition.front;
   bool _noCamera = false;
@@ -981,6 +1299,30 @@ class _CreateScreenState extends State<CreateScreen> with Busy {
     api.request('GET', '/credits/me').then((r) {
       if (mounted) setState(() => _credits = (r as Json)['balanceSeconds'] as int?);
     }).catchError((_) {});
+    if (hasRole(api.user.value, ['SELLER'])) {
+      api.request('GET', '/stores/sellers').then((r) {
+        final rows = (r as List).cast<Json>();
+        if (!mounted) return;
+        // Empieza con la tienda con la que se trabaja (su primera sucursal lista).
+        final ready = rows.where((x) => x['missing'] == null);
+        final first = ready.where((x) => x['storeId'] == api.store.value).firstOrNull ?? ready.firstOrNull ?? rows.firstOrNull;
+        setState(() {
+          _sellStores = rows;
+          _selling = [if (first != null) sellerKey(first)];
+        });
+      }).catchError((_) {});
+    }
+  }
+
+  Future<void> _pickStore() async {
+    final keys = await pickSellers(context, _sellStores, _selling);
+    if (keys == null || !mounted) return;
+    _selling = keys;
+    await api.selectStore(_sellStore!['storeId'] as String); // «Productos» abre esa misma tienda
+    if (!mounted) return;
+    setState(() {
+      if (!_canYapa) _yapa = (goal: 0, prize: '');
+    });
   }
 
   @override
@@ -1045,6 +1387,8 @@ class _CreateScreenState extends State<CreateScreen> with Busy {
           'visibility': _commerce ? 'PUBLIC' : _audience,
           if (_description.text.trim().isNotEmpty) 'description': _description.text.trim(),
           'rulesAccepted': true, // vio el aviso de música justo encima del botón: queda registrado
+          if (_commerce && _sellStore != null) 'storeId': _sellStore!['storeId'],
+          if (_commerce && (_chosen.length > 1 || _chosen.any((s) => s['branchId'] != null))) 'sellers': sellerRefs(_sellStores, _selling),
         }) as Json;
       } on ApiException catch (e) {
         if (e.code != 'LIVE_ALREADY_ACTIVE') rethrow;
@@ -1119,7 +1463,7 @@ class _CreateScreenState extends State<CreateScreen> with Busy {
               child: Row(children: [
                 IconButton(tooltip: 'Cerrar', icon: const Icon(Icons.close_rounded, color: Colors.white, size: 30), onPressed: () => Navigator.pop(context)),
                 const Spacer(),
-                if (_mode == CreateMode.live && _commerce && _credits != null)
+                if (_mode == CreateMode.live && _commerce && _credits != null && (_sellStore?['own'] as bool? ?? true))
                   _glass(
                     Row(mainAxisSize: MainAxisSize.min, children: [
                       const Icon(Icons.timer_outlined, color: Colors.white, size: 18),
@@ -1179,6 +1523,24 @@ class _CreateScreenState extends State<CreateScreen> with Busy {
                 ),
               ),
             ]),
+            if (_commerce && _sellStores.length > 1)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: InkWell(
+                  onTap: _pickStore,
+                  borderRadius: BorderRadius.circular(10),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: Row(children: [
+                      const Icon(Icons.storefront_rounded, color: Colors.white70, size: 18),
+                      const SizedBox(width: 6),
+                      Expanded(child: Text(_chosen.length > 1 ? 'Venden ${_chosen.length}: ${_chosen.map(sellerName).join(', ')}' : 'Vendes con: ${_sellStore == null ? 'elige una tienda' : sellerName(_sellStore!)}',
+                          maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600))),
+                      const Icon(Icons.arrow_drop_down_rounded, color: Colors.white),
+                    ]),
+                  ),
+                ),
+              ),
             if (error != null)
               Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(error!, style: const TextStyle(color: Color(0xFFFFB4A3), fontSize: 13))),
             // Aviso antes de cada LIVE: quien transmite no puede decir que no sabía (Términos §4 y §11).
@@ -1416,7 +1778,7 @@ class _CreateScreenState extends State<CreateScreen> with Busy {
                         ),
                       ),
                     _holdPicker(_holdMinutes, (m) => setSheet(() => _holdMinutes = m)),
-                    ListTile(
+                    if (_canYapa) ListTile(
                       leading: const Icon(Icons.card_giftcard_rounded),
                       title: const Text('Yapa (opcional)'),
                       subtitle: Text(_yapa.goal > 0 ? '${_yapa.goal} pedidos: ${_yapa.prize}' : 'Premio para todos al llegar a una meta de pedidos', maxLines: 2, overflow: TextOverflow.ellipsis),
@@ -1429,6 +1791,7 @@ class _CreateScreenState extends State<CreateScreen> with Busy {
                     toggle('announce', 'Avisar a todos «Alguien separó»', 'Sin nombre, en una pastilla chica'),
                     toggle('showHolds', 'Mostrar mis separaciones', 'Quién separó, encima del video (solo tú lo ves)'),
                   ],
+                  toggle('acceptsChallenges', 'Acepto retos', 'Quien mira te lanza retos con monedas. Tú decides cuáles aceptas'),
                   toggle('showChat', 'Comentarios sobre el video', 'Apagado: quien mira los abre con un botón'),
                   const Align(alignment: Alignment.centerLeft, child: Padding(padding: EdgeInsets.fromLTRB(16, 0, 16, 12), child: Text('Puedes cambiarlas en pleno LIVE con el botón ⋯.', style: TextStyle(color: muted, fontSize: 12)))),
                 ]);
@@ -1731,7 +2094,7 @@ class _BroadcastScreenState extends State<BroadcastScreen> with LiveRoom, Widget
                 await f;
                 setSheet(() {});
               }),
-              ListTile(
+              if ((live?['tools'] as Json?)?['yapa'] ?? true) ListTile(
                 leading: const Icon(Icons.card_giftcard_rounded),
                 title: const Text('Yapa'),
                 subtitle: Text(yapaGoal > 0 ? '$yapaGoal pedidos: $yapaPrize' : 'Premio para todos al llegar a una meta de pedidos', maxLines: 2, overflow: TextOverflow.ellipsis),
@@ -1745,9 +2108,40 @@ class _BroadcastScreenState extends State<BroadcastScreen> with LiveRoom, Widget
                   setSheet(() {});
                 },
               ),
+              ListTile(
+                leading: const Icon(Icons.storefront_rounded),
+                title: const Text('Quién vende'),
+                subtitle: Text(sellers.map(sellerName).join(', '), maxLines: 2, overflow: TextOverflow.ellipsis),
+                trailing: const Icon(Icons.edit_outlined),
+                onTap: () async {
+                  await _editSellers();
+                  if (c.mounted) setSheet(() {});
+                },
+              ),
               toggle('announce', 'Avisar a todos «Alguien separó»', 'Sin nombre, en una pastilla chica'),
               toggle('showHolds', 'Mostrar mis separaciones', 'Quién separó, encima del video (solo tú lo ves)', byDefault: false),
             ],
+            toggle('acceptsChallenges', 'Acepto retos', 'Quien mira te lanza retos con monedas. Tú decides cuáles aceptas', byDefault: false),
+            ListTile(
+              leading: const Icon(Icons.campaign_outlined),
+              title: const Text('Anunciar una marca'),
+              subtitle: const Text('Tus campañas de publicidad aceptadas'),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () {
+                Navigator.pop(c);
+                Navigator.of(context).push(MaterialPageRoute(builder: (_) => const CreatorAdsScreen()));
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.emoji_events_outlined),
+              title: const Text('Retos de Ventigo'),
+              subtitle: const Text('Premio según cuánta gente mire'),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () {
+                Navigator.pop(c);
+                Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChallengesScreen(liveId: liveId)));
+              },
+            ),
             toggle('showChat', 'Comentarios sobre el video', 'Apagado: quien mira los abre con un botón'),
           ]),
             );
@@ -1755,11 +2149,36 @@ class _BroadcastScreenState extends State<BroadcastScreen> with LiveRoom, Widget
         ),
       );
 
-  Future<void> _tools() async {
-    final items = ((await api.request('GET', '/lives/$liveId/catalog')) as List).cast<Json>();
-    if (!mounted) return;
-    await showModalBottomSheet<void>(context: context, isScrollControlled: true, builder: (_) => HostTools(liveId: liveId, products: items, heldByProduct: (_stats?['heldByProduct'] as Map?) ?? const {}));
+  /// Sumar o quitar tiendas en pleno LIVE. Lo ya separado se queda en la Bolsa de cada quien.
+  Future<void> _editSellers() async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final rows = ((await api.request('GET', '/stores/sellers')) as List).cast<Json>();
+      if (!mounted) return;
+      final keys = await pickSellers(context, rows, [for (final s in sellers) sellerKey(s)]);
+      if (keys == null) return;
+      final now = await api.request('PUT', '/lives/$liveId/sellers', body: {'sellers': sellerRefs(rows, keys)});
+      if (mounted) setState(() => live = {...?live, 'sellers': now});
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text(errorText(e))));
+    }
   }
+
+  // La hoja abre al instante y carga el catálogo adentro.
+  Future<void> _tools() => showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        builder: (_) => HostTools(
+          liveId: liveId,
+          tools: live?['tools'] as Json?,
+          sellers: sellers,
+          heldByProduct: (_stats?['heldByProduct'] as Map?) ?? const {},
+          showcase: showcase,
+          onShowcase: (l) {
+            if (mounted) setState(() => showcase = l);
+          },
+        ),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -1807,6 +2226,7 @@ class _BroadcastScreenState extends State<BroadcastScreen> with LiveRoom, Widget
                 yapaBanner(),
                 heldPillLayer(),
                 const Spacer(),
+                if (challenge != null) ChallengeCard(key: ValueKey(challenge!['id']), challenge: challenge!, isHost: true),
                 if (game != null && result?['gameId'] != game!['id'])
                   _glass(Text('Trivia en curso: ${game!['question']}', style: const TextStyle(color: Colors.white)), padding: const EdgeInsets.all(12), radius: 14),
                 if (result != null)
@@ -1816,18 +2236,29 @@ class _BroadcastScreenState extends State<BroadcastScreen> with LiveRoom, Widget
                   ),
                 const SizedBox(height: 8),
                 ConstrainedBox(constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.3), child: chatLayer()),
-                if (pinned != null)
+                if (showcase.isNotEmpty && !ended)
                   Padding(
                     padding: const EdgeInsets.only(top: 10),
-                    child: _glass(
-                      Row(children: [
-                        productImage(pinned!, w: 40, h: 48, radius: 8),
-                        const SizedBox(width: 10),
-                        Expanded(child: Text('En pantalla: ${pinned!['title']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white))),
-                        Text('stock ${pinned!['stock']}', style: const TextStyle(color: Colors.white70, fontSize: 12)),
-                      ]),
-                      padding: const EdgeInsets.all(8),
-                      radius: 14,
+                    child: Semantics(
+                      button: true,
+                      label: 'En vitrina: ${showcase.map((p) => p['title']).join(', ')}. Cambiar',
+                      child: InkWell(
+                        onTap: ended ? null : _tools,
+                        borderRadius: BorderRadius.circular(14),
+                        child: _glass(
+                          ExcludeSemantics(
+                            child: Row(children: [
+                              Expanded(
+                                child: Text(showcase.length == 1 ? 'En vitrina: ${pinned!['title']}' : 'En vitrina · ${showcase.length}',
+                                    maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white)),
+                              ),
+                              for (final p in showcase) Padding(padding: const EdgeInsets.only(left: 4), child: productImage(p, w: 28, h: 34, radius: 6)),
+                            ]),
+                          ),
+                          padding: const EdgeInsets.all(8),
+                          radius: 14,
+                        ),
+                      ),
                     ),
                   ),
                 const SizedBox(height: 10),
@@ -1855,28 +2286,73 @@ class _BroadcastScreenState extends State<BroadcastScreen> with LiveRoom, Widget
 
 /// Herramientas de quien vende: mostrar un producto, lanzar una oferta relámpago o una trivia.
 class HostTools extends StatefulWidget {
-  const HostTools({super.key, required this.liveId, required this.products, required this.heldByProduct});
+  const HostTools({super.key, required this.liveId, this.tools, this.sellers = const [], required this.heldByProduct, required this.showcase, required this.onShowcase});
   final String liveId;
-  final List<Json> products;
+  /// Lo que puede usar quien transmite (dueña: todo; presentador: lo que le marcaron, con sus topes).
+  final Json? tools;
+  final List<Json> sellers;
   final Map heldByProduct;
+  final List<Json> showcase;
+  /// La vitrina cambia en la pantalla de quien transmite sin esperar al servidor.
+  final void Function(List<Json>) onShowcase;
   @override
   State<HostTools> createState() => _HostToolsState();
 }
 
 class _HostToolsState extends State<HostTools> with Busy, SingleTickerProviderStateMixin {
-  late final _tabs = TabController(length: 3, vsync: this);
+  bool _has(String k) => (widget.tools?[k] as bool?) ?? true;
+  int get _maxOffer => (widget.tools?['maxOfferPercent'] as int?) ?? 70;
+  int get _maxPrize => (widget.tools?['maxPrizePercent'] as int?) ?? 50;
+  late final _tabNames = [if (_has('showcase')) 'Producto', if (_has('offers')) 'Oferta', if (_has('trivia')) 'Trivia'];
+  late final _tabs = TabController(length: _tabNames.length, vsync: this);
   String? _offerProduct;
-  int _percent = 20, _minutes = 3, _units = 3;
+  late int _percent = [20, 10].firstWhere((v) => v <= _maxOffer, orElse: () => _maxOffer), _minutes = 3, _units = 3;
   final _question = TextEditingController();
   final _options = List.generate(4, (_) => TextEditingController());
-  int _correct = 0, _prize = 15;
-  late List<Json> _products = widget.products;
+  int _correct = 0;
+  late int _prize = [15, 10].firstWhere((v) => v <= _maxPrize, orElse: () => _maxPrize);
+  List<Json>? _products; // null = cargando
+  // Tiendas distintas del LIVE: el cupón de la trivia lo da una.
+  late final Map<String, String> _stores = {for (final s in widget.sellers) '${s['storeId']}': '${s['storeName']}'};
+  late String? _prizeStore = _stores.keys.firstOrNull;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() => run(() async => _products = ((await api.request('GET', '/lives/${widget.liveId}/catalog')) as List).cast<Json>());
 
   // Crear un producto sin salir del LIVE: la transmisión sigue detrás y la lista se actualiza al volver.
   Future<void> _newProduct() async {
     final saved = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => const ProductForm()));
     if (saved != true || !mounted) return;
-    await run(() async => _products = ((await api.request('GET', '/lives/${widget.liveId}/catalog')) as List).cast<Json>());
+    await _load();
+  }
+
+  late List<Json> _shown = widget.showcase;
+  final _toggling = <String>{};
+
+  // Encender o apagar en la vitrina: el interruptor se mueve al instante y gira hasta que el servidor responde.
+  // Si falla, vuelve atrás y se avisa.
+  Future<void> _toggle(Json p) async {
+    final id = p['id'] as String, on = _shown.any((x) => x['id'] == id), before = _shown;
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() {
+      _toggling.add(id);
+      _shown = on ? [for (final x in _shown) if (x['id'] != id) x] : [p, ..._shown].take(maxShowcase).toList();
+    });
+    widget.onShowcase(_shown);
+    try {
+      final r = await api.request('POST', '/lives/${widget.liveId}/${on ? 'unpin' : 'pin'}', body: {'productId': id});
+      if (r is List) _shown = [for (final x in r) Map<String, dynamic>.from(x as Map)];
+    } catch (e) {
+      _shown = before;
+      messenger.showSnackBar(SnackBar(content: Text('No se pudo ${on ? 'apagar' : 'encender'}: ${errorText(e)}')));
+    }
+    widget.onShowcase(_shown);
+    if (mounted) setState(() => _toggling.remove(id));
   }
 
   Future<void> _do(String path, Map<String, dynamic> body, String done) => run(() async {
@@ -1888,7 +2364,7 @@ class _HostToolsState extends State<HostTools> with Busy, SingleTickerProviderSt
 
   @override
   Widget build(BuildContext context) {
-    final products = _products;
+    final products = _products ?? const <Json>[];
     final offerP = products.where((p) => p['id'] == _offerProduct).firstOrNull;
     final options = _options.map((c) => c.text.trim()).where((s) => s.isNotEmpty).toList();
     return Padding(
@@ -1896,12 +2372,13 @@ class _HostToolsState extends State<HostTools> with Busy, SingleTickerProviderSt
       child: SizedBox(
         height: MediaQuery.sizeOf(context).height * 0.75,
         child: Column(children: [
-          TabBar(controller: _tabs, labelColor: ink, indicatorColor: fucsia, tabs: const [Tab(text: 'Producto'), Tab(text: 'Oferta'), Tab(text: 'Trivia')]),
+          if (_tabNames.isEmpty) const Padding(padding: EdgeInsets.all(24), child: Text('La dueña no te dio herramientas para este LIVE. Puedes presentar los productos hablando.', style: TextStyle(color: muted))),
+          if (_tabNames.isNotEmpty) TabBar(controller: _tabs, labelColor: ink, indicatorColor: fucsia, tabs: [for (final t in _tabNames) Tab(text: t)]),
           errorLine(context),
           Expanded(
             child: TabBarView(controller: _tabs, children: [
               // Mostrar en pantalla
-              Column(children: [
+              if (_has('showcase')) Column(children: [
                 Align(
                   alignment: Alignment.centerRight,
                   child: Padding(
@@ -1910,15 +2387,30 @@ class _HostToolsState extends State<HostTools> with Busy, SingleTickerProviderSt
                   ),
                 ),
                 Expanded(
-                  child: CatalogSheet(
-                    host: true,
-                    items: [for (final p in products) {...p, 'title': '${p['title']}${widget.heldByProduct[p['id']] != null ? ' · ${widget.heldByProduct[p['id']]} separados' : ''}'}],
-                    onTap: (p) => _do('pin', {'productId': p['id']}, 'Producto en pantalla'),
-                  ),
+                  child: _products == null
+                      ? const Center(child: CircularProgressIndicator())
+                      : CatalogSheet(
+                          title: 'En vitrina · ${_shown.length} de $maxShowcase',
+                          items: [for (final p in products) {...p, 'title': '${p['title']}${_shown.length > 1 && _shown.first['id'] == p['id'] ? ' · primero' : ''}${widget.heldByProduct[p['id']] != null ? ' · ${widget.heldByProduct[p['id']]} separados' : ''}'}],
+                          trailing: (p) {
+                            final busy = _toggling.contains(p['id']);
+                            // Mientras el servidor responde, el interruptor se cambia por «cargando».
+                            if (busy) return const SizedBox(width: 52, child: Center(child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.5))));
+                            return Switch(
+                              value: _shown.any((x) => x['id'] == p['id']),
+                              activeTrackColor: ink,
+                              onChanged: (_) => _toggle(products.firstWhere((x) => x['id'] == p['id'])),
+                            );
+                          },
+                          // El título lleva «· N separados»: a la vitrina va el producto original.
+                          onTap: (p) {
+                            if (!_toggling.contains(p['id'])) _toggle(products.firstWhere((x) => x['id'] == p['id']));
+                          },
+                        ),
                 ),
               ]),
               // Oferta relámpago
-              ListView(padding: const EdgeInsets.all(20), children: [
+              if (_has('offers')) ListView(padding: const EdgeInsets.all(20), children: [
                 const Text('Descuento por tiempo y unidades limitadas. El precio se respeta para quien separe en ese tiempo.', style: TextStyle(color: muted, fontSize: 13)),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
@@ -1930,7 +2422,7 @@ class _HostToolsState extends State<HostTools> with Busy, SingleTickerProviderSt
                 ),
                 const SizedBox(height: 16),
                 const Text('Descuento', style: TextStyle(fontWeight: FontWeight.w700)),
-                Wrap(spacing: 8, children: [for (final v in [10, 20, 30, 50]) ChoiceChip(label: Text('−$v%'), selected: _percent == v, onSelected: (_) => setState(() => _percent = v))]),
+                Wrap(spacing: 8, children: [for (final v in [10, 20, 30, 50, 70].where((v) => v <= _maxOffer)) ChoiceChip(label: Text('−$v%'), selected: _percent == v, onSelected: (_) => setState(() => _percent = v))]),
                 const SizedBox(height: 12),
                 const Text('Duración', style: TextStyle(fontWeight: FontWeight.w700)),
                 Wrap(spacing: 8, children: [for (final v in [1, 3, 5]) ChoiceChip(label: Text('$v min'), selected: _minutes == v, onSelected: (_) => setState(() => _minutes = v))]),
@@ -1947,7 +2439,7 @@ class _HostToolsState extends State<HostTools> with Busy, SingleTickerProviderSt
                 submit('Lanzar oferta', offerP == null || _units > (offerP['stock'] as int) ? null : () => _do('offers', {'productId': _offerProduct, 'percent': _percent, 'minutes': _minutes, 'units': _units}, 'Oferta lanzada')),
               ]),
               // Trivia
-              ListView(padding: const EdgeInsets.all(20), children: [
+              if (_has('trivia')) ListView(padding: const EdgeInsets.all(20), children: [
                 const Text('12 segundos para responder. Quienes aciertan ganan un cupón en tu tienda mientras dure el LIVE (lo asumes tú).', style: TextStyle(color: muted, fontSize: 13)),
                 const SizedBox(height: 12),
                 TextField(controller: _question, maxLength: 140, onChanged: (_) => setState(() {}), decoration: const InputDecoration(labelText: 'Pregunta')),
@@ -1963,8 +2455,13 @@ class _HostToolsState extends State<HostTools> with Busy, SingleTickerProviderSt
                 const SizedBox(height: 4),
                 const Text('Marca la respuesta correcta. Nadie la ve hasta que termina el tiempo.', style: TextStyle(color: muted, fontSize: 12)),
                 const SizedBox(height: 12),
+                if (_stores.length > 1) ...[
+                  const Text('Quién da el premio', style: TextStyle(fontWeight: FontWeight.w700)),
+                  Wrap(spacing: 8, children: [for (final MapEntry(:key, :value) in _stores.entries) ChoiceChip(label: Text(value), selected: _prizeStore == key, onSelected: (_) => setState(() => _prizeStore = key))]),
+                  const SizedBox(height: 12),
+                ],
                 const Text('Premio', style: TextStyle(fontWeight: FontWeight.w700)),
-                Wrap(spacing: 8, children: [for (final v in [10, 15, 20]) ChoiceChip(label: Text('$v% de descuento'), selected: _prize == v, onSelected: (_) => setState(() => _prize = v))]),
+                Wrap(spacing: 8, children: [for (final v in [5, 10, 15, 20].where((v) => v <= _maxPrize)) ChoiceChip(label: Text('$v% de descuento'), selected: _prize == v, onSelected: (_) => setState(() => _prize = v))]),
                 const SizedBox(height: 16),
                 submit(
                   'Lanzar trivia',
@@ -1978,6 +2475,7 @@ class _HostToolsState extends State<HostTools> with Busy, SingleTickerProviderSt
                             'options': [for (final i in filled) _options[i].text.trim()],
                             'correctIndex': filled.indexOf(_correct),
                             'prizePercent': _prize,
+                            if (_stores.length > 1) 'storeId': _prizeStore,
                           }, 'Trivia lanzada');
                         },
                 ),

@@ -11,7 +11,7 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_color_utilities/material_color_utilities.dart' show QuantizerCelebi, Score;
 import 'api.dart';
-import 'live.dart' show LiveViewerScreen;
+import 'live.dart' show openLive;
 import 'main.dart' show Busy;
 import 'shop.dart';
 import 'social.dart' show withAccount;
@@ -196,9 +196,9 @@ class _StoreScreenState extends State<StoreScreen> with Busy {
   Widget _page(BuildContext context, Json s) {
     final color = storeColor(s);
     final width = MediaQuery.sizeOf(context).width;
-    final products = ((s['products'] as List?) ?? const []).cast<Json>().map((p) => {...p, 'storeChat': _chat}).toList();
+    final products = ((s['products'] as List?) ?? const []).cast<Json>().map((p) => {...p, 'storeChat': _chat, 'branches': s['branches']}).toList();
     final shown = _tab == null ? products : products.where((p) => p['collection'] == _tab).toList();
-    final featured = ((s['featured'] as List?) ?? const []).cast<Json>().map((p) => {...p, 'storeChat': _chat}).toList();
+    final featured = ((s['featured'] as List?) ?? const []).cast<Json>().map((p) => {...p, 'storeChat': _chat, 'branches': s['branches']}).toList();
     final collections = ((s['collections'] as List?) ?? const []).cast<Json>();
     final rating = s['rating'] as Json?;
     final reviews = rating?['count'] as int? ?? 0;
@@ -236,6 +236,7 @@ class _StoreScreenState extends State<StoreScreen> with Busy {
           if (s['badges'] is Json) _badges(s['badges'] as Json),
           if ((s['owner'] as Json?)?['username'] != null)
             Padding(padding: const EdgeInsets.only(top: 6), child: Text('Atendida por @${(s['owner'] as Json)['username']}', style: const TextStyle(color: muted, fontSize: 13))),
+          if (s['district'] != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text('${s['district']}', style: const TextStyle(color: muted, fontSize: 13))),
           if (s['description'] != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text('${s['description']}', style: const TextStyle(height: 1.4))),
           const SizedBox(height: 12),
           Row(children: [
@@ -329,7 +330,7 @@ class _StoreScreenState extends State<StoreScreen> with Busy {
             ),
             title: const Text('Está vendiendo en vivo ahora', style: TextStyle(fontWeight: FontWeight.w700)),
             trailing: const Text('Entrar ›', style: TextStyle(fontWeight: FontWeight.w700)),
-            onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => LiveViewerScreen(liveId: s['live'] as String))),
+            onTap: () => openLive(context, s['live'] as String),
           ),
         ),
       );

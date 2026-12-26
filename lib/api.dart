@@ -13,6 +13,20 @@ const apiUrl = String.fromEnvironment('API_URL', defaultValue: 'http://10.0.2.2:
 /// Páginas legales que sirve el backend sin el prefijo /api/v1 (términos, privacidad, normas...).
 Uri legalUrl(String page) => Uri.parse('${apiUrl.replaceFirst(RegExp(r'/api/v1/?$'), '')}/legal/$page');
 
+/// ¿Los primeros bytes son de una foto (JPG, PNG, WEBP o HEIC)? El nombre del archivo no prueba nada.
+bool isImageBytes(List<int> b) {
+  bool at(int i, List<int> sig) => b.length >= i + sig.length && Iterable<int>.generate(sig.length).every((k) => b[i + k] == sig[k]);
+  return at(0, [0xFF, 0xD8, 0xFF]) ||
+      at(0, [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) ||
+      (at(0, 'RIFF'.codeUnits) && at(8, 'WEBP'.codeUnits)) ||
+      (at(4, 'ftyp'.codeUnits) && ['heic', 'heix', 'mif1', 'msf1', 'hevc'].any((m) => at(8, m.codeUnits)));
+}
+
+/// MP4/MOV (caja ftyp) o WEBM.
+bool isVideoBytes(List<int> b) =>
+    (b.length >= 8 && String.fromCharCodes(b.sublist(4, 8)) == 'ftyp' && !isImageBytes(b)) ||
+    (b.length >= 4 && b[0] == 0x1A && b[1] == 0x45 && b[2] == 0xDF && b[3] == 0xA3);
+
 class ApiException implements Exception {
   ApiException(this.status, this.message, [this.code]);
   final int status;
@@ -46,8 +60,16 @@ class ApiClient {
     await _storage.write(key: 'adult', value: '1');
   }
 
+  /// Tienda con la que se trabaja en «Mi tienda» (la propia o una donde ayuda). Va en cada pedido como X-Store-Id.
+  final store = ValueNotifier<String?>(null);
+  Future<void> selectStore(String? id) async {
+    store.value = id;
+    id == null ? await _storage.delete(key: 'store') : await _storage.write(key: 'store', value: id);
+  }
+
   Future<void> restore() async {
     adult.value = await _storage.read(key: 'adult') == '1';
+    store.value = await _storage.read(key: 'store');
     _access = await _storage.read(key: 'access');
     _refresh = await _storage.read(key: 'refresh');
     if (_refresh == null) return;
@@ -89,6 +111,11 @@ class ApiClient {
   /// El backend vuelve a validar formato, tamaño y duración al recibir ese public_id.
   /// [onProgress] recibe de 0 a 1 según lo enviado.
   Future<String> uploadMedia(String purpose, String path, {void Function(double)? onProgress}) async {
+    final head = await File(path).openRead(0, 12).fold(<int>[], (a, c) => a..addAll(c));
+    final video = purpose == 'video';
+    if (!(video ? isVideoBytes(head) : isImageBytes(head))) {
+      throw ApiException(415, video ? 'Ese archivo no es un video (MP4, MOV o WEBM)' : 'Ese archivo no es una imagen (JPG, PNG, WEBP o HEIC)');
+    }
     final sig = await request('POST', '/media/signature', body: {'purpose': purpose}) as Map<String, dynamic>;
     final maxBytes = sig['maxBytes'] as int, file = File(path), total = await file.length();
     if (total > maxBytes) {
@@ -120,6 +147,7 @@ class ApiClient {
   Future<Map<String, dynamic>> createVideo(String publicId,
           {String? caption,
           String visibility = 'PUBLIC',
+          String? categoryId,
           bool commentsOff = false,
           bool hideLikes = false,
           bool hideShares = false,
@@ -131,6 +159,7 @@ class ApiClient {
         'rightsConfirmed': true, // solo se llama tras marcar la declaración
         if (caption != null && caption.isNotEmpty) 'caption': caption,
         if (productIds.isNotEmpty) 'productIds': productIds,
+        'categoryId': ?categoryId,
         'visibility': visibility,
         'commentsOff': commentsOff,
         'hideLikes': hideLikes,
@@ -178,6 +207,8 @@ class ApiClient {
   Future<void> _clear() async {
     _access = _refresh = null;
     user.value = null;
+    store.value = null;
+    await _storage.delete(key: 'store');
     await _storage.delete(key: 'access');
     await _storage.delete(key: 'refresh');
   }
@@ -194,6 +225,7 @@ class ApiClient {
   Future<dynamic> request(String method, String path, {Object? body, bool auth = true, bool retried = false}) async {
     final req = http.Request(method, Uri.parse('$apiUrl$path'))..headers['Content-Type'] = 'application/json';
     if (auth && _access != null) req.headers['Authorization'] = 'Bearer $_access';
+    if (auth && store.value != null) req.headers['X-Store-Id'] = store.value!;
     if (body != null) req.body = jsonEncode(body);
     final res = await _http.send(req).then(http.Response.fromStream).timeout(const Duration(seconds: 15));
     Object? data;

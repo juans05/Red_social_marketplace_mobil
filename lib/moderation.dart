@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'ads.dart' show AdDepositsScreen, AdDisputesScreen, AdRefundsScreen;
 import 'api.dart';
-import 'live.dart' show openLive;
+import 'challenges.dart' show PlatformChallengeForm, ReportedChallenges;
+import 'live.dart' show LiveViewerScreen;
 import 'earnings.dart' show AdminWithdrawalsScreen;
 import 'main.dart' show Busy;
 import 'social.dart';
@@ -192,7 +194,8 @@ class _ModerationScreenState extends State<ModerationScreen> with Busy {
                 ].join(' · '), style: const TextStyle(color: muted, fontSize: 13)),
               ]),
             ),
-            if (onAir) TextButton(onPressed: () => openLive(context, t['id'] as String), child: const Text('Ver')),
+            // Moderación revisa un LIVE a la vez: sin deslizar a otros.
+            if (onAir) TextButton(onPressed: () => Navigator.of(context).push(MaterialPageRoute(fullscreenDialog: true, builder: (_) => LiveViewerScreen(liveId: t['id'] as String))), child: const Text('Ver')),
           ]),
           const SizedBox(height: 6),
           Text(
@@ -271,12 +274,46 @@ class _ModerationScreenState extends State<ModerationScreen> with Busy {
               ListTile(
                 leading: const Icon(Icons.toll_outlined),
                 title: const Text('Monedas', style: TextStyle(fontWeight: FontWeight.w700)),
-                subtitle: const Text('Cargar o quitar monedas a una persona (mientras no exista la compra en la web)'),
+                subtitle: const Text('Cargar o quitar monedas a una persona (correcciones y cortesías)'),
                 trailing: const Icon(Icons.chevron_right_rounded),
                 onTap: _coins,
               ),
-              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.emoji_events_outlined),
+                title: const Text('Nuevo reto de Ventigo', style: TextStyle(fontWeight: FontWeight.w700)),
+                subtitle: const Text('Premio según cuánta gente mire. Se cierran desde Retos'),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PlatformChallengeForm())),
+              ),
             ],
+            if (hasRole(api.user.value, ['ADMIN']))
+              ListTile(
+                leading: const Icon(Icons.undo_rounded),
+                title: const Text('Devoluciones de publicidad', style: TextStyle(fontWeight: FontWeight.w700)),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AdRefundsScreen())),
+              ),
+            if (hasRole(api.user.value, ['ADMIN']))
+              ListTile(
+                leading: const Icon(Icons.account_balance_outlined),
+                title: const Text('Depósitos de publicidad', style: TextStyle(fontWeight: FontWeight.w700)),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AdDepositsScreen())),
+              ),
+            if (hasRole(api.user.value, ['ADMIN']))
+              ListTile(
+                leading: const Icon(Icons.gavel_rounded),
+                title: const Text('Reclamos de publicidad', style: TextStyle(fontWeight: FontWeight.w700)),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AdDisputesScreen())),
+              ),
+            ListTile(
+              leading: const Icon(Icons.flag_outlined),
+              title: const Text('Retos denunciados', style: TextStyle(fontWeight: FontWeight.w700)),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ReportedChallenges())),
+            ),
+            const Divider(height: 1),
             if (_lives.isNotEmpty || _products.isNotEmpty) ...[
               const Padding(padding: EdgeInsets.fromLTRB(16, 16, 16, 4), child: Text('LIVE y productos denunciados', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16))),
               for (final t in _lives) _listing('LIVE', t),

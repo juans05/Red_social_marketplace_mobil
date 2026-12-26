@@ -1066,6 +1066,7 @@ class _MembershipScreenState extends State<MembershipScreen> with Busy {
           if (_paid) ...[
             TextField(
               controller: _price,
+              inputFormatters: moneyInput,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
               onChanged: (_) => setState(() {}),
               decoration: const InputDecoration(labelText: 'Precio al mes', prefixText: 'S/ '),
