@@ -191,6 +191,13 @@ class ApiClient {
     await _clear();
   }
 
+  /// Cierra la sesión en todos los dispositivos, también en este. Si el servidor no lo confirma, no sale:
+  /// creería que los demás quedaron fuera.
+  Future<void> logoutAll() async {
+    await request('POST', '/auth/logout-all');
+    await _clear();
+  }
+
   Future<void> _auth(String path, Map<String, dynamic> body) async {
     final r = await request('POST', path, body: body, auth: false) as Map<String, dynamic>;
     await _save(r);

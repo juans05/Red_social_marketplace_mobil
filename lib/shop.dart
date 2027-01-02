@@ -7,11 +7,13 @@ import 'package:image_picker/image_picker.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'ads.dart' show BrandAdsScreen;
 import 'api.dart';
+import 'chat.dart' show openChat;
 import 'branches.dart';
 import 'filters.dart';
 import 'live.dart';
 import 'main.dart' show Busy;
-import 'social.dart' show showReportSheet, withAccount;
+import 'saved.dart' show MarkButtons;
+import 'social.dart' show LiveRow, showReportSheet, withAccount;
 import 'store.dart';
 import 'team.dart' show roleTag, showStoreSwitcher, storeCan, TeamScreen;
 import 'theme.dart';
@@ -122,18 +124,12 @@ Widget productImage(Json p, {double? w, double? h, double radius = 14, double? d
       height: h,
       child: imgs.isEmpty
           ? noPhoto
-          : netImage(imgs.first as String, decodeWidth: decodeWidth ?? w, fit: BoxFit.cover, fallback: noPhoto),
+          // Las miniaturas chicas se recortan; las fotos grandes se ven completas con su luz.
+          : (w ?? h ?? 0) >= 120
+              ? AmbientImage(imgs.first as String, decodeWidth: decodeWidth ?? w, fallback: noPhoto)
+              : netImage(imgs.first as String, decodeWidth: decodeWidth ?? w, fit: BoxFit.cover, fallback: noPhoto),
     ),
   );
-}
-
-Future<void> openWhatsApp(BuildContext context, String? number, String text) async {
-  if (number == null || number.isEmpty) return;
-  final n = number.replaceAll(RegExp(r'\D'), '');
-  final uri = Uri.parse('https://wa.me/${n.length == 9 ? '51$n' : n}?text=${Uri.encodeComponent(text)}');
-  if (!await launchUrl(uri, mode: LaunchMode.externalApplication) && context.mounted) {
-    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No se pudo abrir WhatsApp')));
-  }
 }
 
 // ======================= Compras (Inicio) =======================
@@ -265,7 +261,7 @@ class _ShopHomeState extends State<ShopHome> with Busy {
                   const SizedBox(height: 12),
                   Text('En vivo ahora', style: display(18)),
                   const SizedBox(height: 8),
-                  for (final l in _lives) LiveCard(live: l),
+                  LiveRow(lives: _lives, padding: EdgeInsets.zero),
                 ],
                 const SizedBox(height: 12),
                 Text(_filtering ? 'Resultados' : 'Descubre', style: display(18)),
@@ -277,7 +273,7 @@ class _ShopHomeState extends State<ShopHome> with Busy {
               ]),
             ),
             SliverPadding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+              padding: EdgeInsets.fromLTRB(16, 0, 16, 24 + MediaQuery.paddingOf(context).bottom),
               sliver: SliverGrid.count(
                 crossAxisCount: 2,
                 childAspectRatio: 0.58,
@@ -341,9 +337,9 @@ class ProductTile extends StatelessWidget {
               ),
           ]),
         ),
-        const SizedBox(height: 6),
-        Text('${p['title']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
-        Row(children: [Text(soles(p['price']), style: display(15)), const Spacer(), Stars(rating: p['rating'] as Json?, size: 12)]),
+        const SizedBox(height: 8),
+        Row(children: [Text(soles(p['price']), style: display(20)), const Spacer(), Stars(rating: p['rating'] as Json?, size: 12)]),
+        Text('${p['title']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w500, fontSize: 14)),
         if (showStore && store != null) Text('${store['name']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: muted, fontSize: 12)),
       ]),
     );
@@ -484,11 +480,11 @@ class _HoldsScreenState extends State<HoldsScreen> with Busy {
             else
               OutlinedButton(onPressed: loading ? null : () => _pay(g, m), child: Text('Pagar con ${payLabels[m]}')),
           ],
-          if (methods.isEmpty)
+          if (methods.isEmpty && store['ownerId'] != null)
             OutlinedButton.icon(
-              icon: const Icon(Icons.chat, color: whatsapp),
-              label: const Text('Coordinar el pago por WhatsApp'),
-              onPressed: () => openWhatsApp(context, store['whatsappNumber'] as String?, 'Hola, separé productos de tu tienda en Ventigo y quiero pagar.'),
+              icon: const Icon(Icons.chat_bubble_outline_rounded),
+              label: const Text('Coordinar el pago por el chat'),
+              onPressed: () => openChat(context, store['ownerId'] as String, draft: 'Hola, separé productos de tu tienda en Ventigo y quiero pagar.'),
             ),
         ]),
       ),
@@ -675,7 +671,7 @@ class _OrderDetailState extends State<OrderDetail> {
     final pickup = o['deliveryMethod'] == 'PICKUP';
     final (title, body) = switch (status) {
       'PAYMENT_UNDER_REVIEW' => ('Comprobante enviado', 'La tienda revisará tu pago y te avisaremos cuando lo confirme.'),
-      'PAID' => ('¡Pago confirmado!', o['deliveryMethod'] == null ? 'Coordina la entrega con la tienda por WhatsApp.' : 'La tienda preparará tu pedido.'),
+      'PAID' => ('¡Pago confirmado!', o['deliveryMethod'] == null ? 'Coordina la entrega con la tienda por el chat.' : 'La tienda preparará tu pedido.'),
       'PROCESSING' => ('Preparando tu pedido', 'Te avisaremos cuando ${pickup ? 'esté listo para recoger' : 'salga'}.'),
       'SHIPPED' => (pickup ? 'Listo para recoger' : 'Tu pedido va en camino', pickup ? 'Acércate a recogerlo.' : 'Pronto llegará a tu dirección.'),
       'FULFILLED' => ('Pedido entregado', 'Gracias por comprar en Ventigo. Califica lo que compraste.'),
@@ -722,12 +718,11 @@ class _OrderDetailState extends State<OrderDetail> {
         ),
       ),
       const SizedBox(height: 16),
-      if (store['whatsappNumber'] != null && status != 'CANCELLED')
+      if (store['ownerId'] != null && store['ownerId'] != api.user.value?['id'] && status != 'CANCELLED')
         FilledButton.icon(
-          style: FilledButton.styleFrom(backgroundColor: whatsapp),
-          icon: const Icon(Icons.chat),
+          icon: const Icon(Icons.chat_bubble_outline_rounded),
           label: const Text('Escribir a la tienda'),
-          onPressed: () => openWhatsApp(context, store['whatsappNumber'] as String, 'Hola, te escribo por mi pedido de Ventigo (${(o['id'] as String).substring(0, 8)}).'),
+          onPressed: () => openChat(context, store['ownerId'] as String, draft: 'Hola, te escribo por mi pedido de Ventigo (${(o['id'] as String).substring(0, 8)}).'),
         ),
     ]);
   }
@@ -891,7 +886,7 @@ class _HoldSheetState extends State<_HoldSheet> with Busy {
                   label: 'Foto ${i + 1} de ${images.length}',
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(14),
-                    child: netImage(images[i], decodeWidth: MediaQuery.sizeOf(context).width, fit: BoxFit.cover),
+                    child: AmbientImage(images[i], decodeWidth: MediaQuery.sizeOf(context).width),
                   ),
                 ),
               ),
@@ -929,6 +924,7 @@ class _HoldSheetState extends State<_HoldSheet> with Busy {
             ],
             const Spacer(),
             Stars(rating: p['rating'] as Json?),
+            MarkButtons(target: 'product', id: p['id'] as String, kinds: const ['like', 'dislike', 'save']),
           ]),
           if ((p['description'] as String?)?.isNotEmpty ?? false)
             Padding(padding: const EdgeInsets.only(top: 6), child: Text('${p['description']}', style: const TextStyle(color: muted, fontSize: 14, height: 1.35))),
@@ -988,14 +984,14 @@ class _HoldSheetState extends State<_HoldSheet> with Busy {
           const SizedBox(height: 6),
           Text(widget.liveId == null ? 'Se reserva ${holdTime(widget.minutes)}. Pagas directo a la tienda.' : 'Nadie ve qué separaste. Pagas todo junto al final.',
               textAlign: TextAlign.center, style: const TextStyle(color: muted, fontSize: 12)),
-          if (p['storeChat'] is Map && (p['storeChat'] as Map)['whatsappNumber'] != null)
+          if (p['storeChat'] is Map && (p['storeChat'] as Map)['ownerId'] != null && (p['storeChat'] as Map)['ownerId'] != api.user.value?['id'])
             TextButton.icon(
-              icon: const Icon(Icons.chat, color: whatsapp, size: 18),
-              label: const Text('Preguntar por WhatsApp'),
+              icon: const Icon(Icons.chat_bubble_outline_rounded, size: 18),
+              label: const Text('Preguntar por el chat'),
               onPressed: () {
                 final c = (p['storeChat'] as Map).cast<String, dynamic>();
                 unawaited(api.request('POST', '/stores/${c['slug']}/tap', body: {'kind': 'whatsapp'}).then((_) {}, onError: (_) {}));
-                openWhatsApp(context, c['whatsappNumber'] as String, fillTemplate(c['waTemplate'] as String?, p));
+                openChat(context, c['ownerId'] as String, draft: fillTemplate(c['waTemplate'] as String?, p));
               },
             ),
           if (widget.liveId == null && p['store'] is Map)
@@ -1570,7 +1566,6 @@ class _StoreFormState extends State<StoreForm> with Busy {
   late final _desc = TextEditingController(text: '${widget.store?['description'] ?? ''}');
   late final _yape = TextEditingController(text: '${widget.store?['yapeNumber'] ?? ''}');
   late final _plin = TextEditingController(text: '${widget.store?['plinNumber'] ?? ''}');
-  late final _wa = TextEditingController(text: '${widget.store?['whatsappNumber'] ?? ''}');
   late final _pickup = TextEditingController(text: '${widget.store?['pickupAddress'] ?? ''}');
   late final _deliveryFee = TextEditingController(text: '${widget.store?['deliveryFee'] ?? ''}');
   late final _deliveryArea = TextEditingController(text: '${widget.store?['deliveryArea'] ?? ''}');
@@ -1592,7 +1587,6 @@ class _StoreFormState extends State<StoreForm> with Busy {
           if (_district != null || widget.store?['district'] != null) 'district': _district,
           if (phone(_yape) != null) 'yapeNumber': phone(_yape),
           if (phone(_plin) != null) 'plinNumber': phone(_plin),
-          if (phone(_wa) != null) 'whatsappNumber': phone(_wa),
           'pickupAddress': _offersPickup ? v(_pickup) : null,
           'deliveryFee': _offersDelivery ? (fee(_deliveryFee) ?? '0') : null,
           'deliveryArea': _offersDelivery ? v(_deliveryArea) : null,
@@ -1621,7 +1615,6 @@ class _StoreFormState extends State<StoreForm> with Busy {
           TextField(controller: _plin, enabled: _canPay, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Celular de Plin (opcional)')),
           if (!_canPay) const Padding(padding: EdgeInsets.only(top: 6), child: Text('Solo la dueña o quien tenga permiso de cobros cambia Yape y Plin.', style: TextStyle(color: muted, fontSize: 12))),
           const SizedBox(height: 12),
-          TextField(controller: _wa, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'WhatsApp para coordinar entregas')),
           const SizedBox(height: 20),
           const Text('Entregas', style: TextStyle(fontWeight: FontWeight.w700)),
           const Text('Lo que actives podrá elegirlo tu cliente al pagar. El costo se suma al pedido.', style: TextStyle(color: muted, fontSize: 13)),
@@ -2154,6 +2147,10 @@ bool offersDelivery(Json store) => store['pickupAddress'] != null || store['deli
 
 const deliveryLabels = {'PICKUP': 'Recojo en tienda', 'DELIVERY': 'Delivery', 'SHIPPING': 'Envío a provincia'};
 
+/// Departamento → provincia → [código, distrito]. Se pide una vez y queda para toda la sesión.
+@visibleForTesting
+Json? ubigeoTree;
+
 /// Elegir cómo recibir el pedido. Devuelve {method, address?} y el costo, o null si se cancela.
 class DeliveryScreen extends StatefulWidget {
   const DeliveryScreen({super.key, required this.store, required this.subtotal});
@@ -2171,7 +2168,10 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
   };
   late String _method = _fees.keys.first;
   final _name = TextEditingController(), _phone = TextEditingController(), _line = TextEditingController();
-  final _district = TextEditingController(), _city = TextEditingController(text: 'Lima'), _ref = TextEditingController();
+  final _ref = TextEditingController();
+  String? _dep, _prov, _ubigeo;
+  int? _agencyId;
+  List<Json>? _agencies; // las 5 más cercanas al distrito elegido
 
   @override
   void initState() {
@@ -2184,6 +2184,44 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
         if (a != null && mounted && _line.text.isEmpty) setState(() => _fill(a.cast<String, dynamic>()));
       }).catchError((_) {});
     }
+    _loadPlaces();
+  }
+
+  Future<void> _loadPlaces() async {
+    try {
+      ubigeoTree ??= await api.request('GET', '/ubigeo') as Json;
+      if (mounted) setState(() => _place(_ubigeo));
+      await _loadAgencies();
+    } catch (_) {
+      if (mounted) setState(() => _error = 'No se pudo cargar la lista de distritos. Vuelve a entrar.');
+    }
+  }
+
+  /// Las tres listas a partir del código del distrito.
+  void _place(String? code) {
+    for (final MapEntry(key: dep, value: provinces) in (ubigeoTree ?? {}).entries) {
+      for (final MapEntry(key: prov, value: list) in (provinces as Map).entries) {
+        if (!(list as List).any((d) => d[0] == code)) continue;
+        _dep = dep;
+        _prov = prov as String;
+        _ubigeo = code;
+      }
+    }
+  }
+
+  Future<void> _loadAgencies() async {
+    final code = _ubigeo;
+    if (_method != 'SHIPPING' || code == null) return;
+    try {
+      final list = (await api.request('GET', '/agencies?ubigeo=$code') as List).cast<Json>();
+      if (!mounted || code != _ubigeo) return;
+      setState(() {
+        _agencies = list;
+        if (!list.any((a) => a['id'] == _agencyId)) _agencyId = null;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _error = 'No se pudieron cargar las agencias. Elige otra vez tu distrito.');
+    }
   }
 
   void _fill(Json? a) {
@@ -2191,8 +2229,10 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
     _name.text = '${a['name'] ?? ''}';
     _phone.text = '${a['phone'] ?? ''}';
     _line.text = '${a['line'] ?? ''}';
-    _district.text = '${a['district'] ?? ''}';
-    _city.text = '${a['city'] ?? 'Lima'}';
+    _ubigeo = a['ubigeo'] as String?;
+    _agencyId = a['agencyId'] as int?;
+    _place(_ubigeo);
+    _loadAgencies();
     _ref.text = '${a['reference'] ?? ''}';
   }
 
@@ -2206,8 +2246,8 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
     if (_name.text.trim().length < 2) return 'Escribe quién recibe el pedido';
     if (!RegExp(r'^\+?\d{9,15}$').hasMatch(_cleanPhone)) return 'Escribe un celular válido, por ejemplo 987 654 321';
     if (_line.text.trim().length < 5) return 'Escribe la dirección con calle y número';
-    if (_district.text.trim().length < 2) return 'Escribe el distrito';
-    if (_city.text.trim().length < 2) return 'Escribe la ciudad';
+    if (_ubigeo == null) return 'Elige departamento, provincia y distrito';
+    if (_method == 'SHIPPING' && _agencyId == null) return 'Elige la agencia Shalom';
     return null;
   }
 
@@ -2219,14 +2259,33 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
             'name': _name.text.trim(),
             'phone': _cleanPhone,
             'line': _line.text.trim(),
-            'district': _district.text.trim(),
-            'city': _city.text.trim(),
+            'ubigeo': _ubigeo,
+            if (_method == 'SHIPPING') 'agencyId': _agencyId,
             if (_ref.text.trim().isNotEmpty) 'reference': _ref.text.trim(),
           }
         : null;
     if (address != null) _lastAddress = address;
     Navigator.pop(context, {'method': _method, 'address': ?address});
   }
+
+  Widget _pick(String label, String? value, Map<String, String> items, void Function(String?) set) => Padding(
+        padding: const EdgeInsets.only(top: 10),
+        child: DropdownButtonFormField<String>(
+          key: ValueKey('$label $value ${items.length}'),
+          initialValue: items.containsKey(value) ? value : null,
+          isExpanded: true,
+          menuMaxHeight: 360,
+          decoration: InputDecoration(labelText: label, isDense: true),
+          items: [for (final MapEntry(:key, :value) in items.entries) DropdownMenuItem(value: key, child: Text(value))],
+          onChanged: (v) {
+            setState(() {
+              set(v);
+              _error = null;
+            });
+            _loadAgencies();
+          },
+        ),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -2241,10 +2300,13 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
       body: ListView(padding: const EdgeInsets.all(16), children: [
         RadioGroup<String>(
           groupValue: _method,
-          onChanged: (v) => setState(() {
-            _method = v!;
-            _error = null;
-          }),
+          onChanged: (v) {
+            setState(() {
+              _method = v!;
+              _error = null;
+            });
+            _loadAgencies();
+          },
           child: Column(children: [
         for (final MapEntry(key: m, value: f) in _fees.entries)
           Card(
@@ -2267,12 +2329,44 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
           field(_name, 'Quién recibe'),
           field(_phone, 'Celular', type: TextInputType.phone),
           field(_line, 'Dirección (calle, número, dpto.)'),
-          Row(children: [
-            Expanded(child: field(_district, 'Distrito')),
-            const SizedBox(width: 10),
-            Expanded(child: field(_city, _method == 'SHIPPING' ? 'Ciudad / provincia' : 'Ciudad')),
-          ]),
+          _pick('Departamento', _dep, {for (final d in (ubigeoTree ?? {}).keys) d: d}, (v) {
+            _dep = v;
+            _prov = _ubigeo = null;
+            _agencies = null;
+          }),
+          _pick('Provincia', _prov, {for (final p in ((ubigeoTree?[_dep] ?? {}) as Map).keys) p as String: p}, (v) {
+            _prov = v;
+            _ubigeo = null;
+            _agencies = null;
+          }),
+          _pick('Distrito', _ubigeo, {for (final d in (ubigeoTree?[_dep]?[_prov] ?? []) as List) d[0] as String: d[1] as String}, (v) {
+            _ubigeo = v;
+            _agencies = null;
+          }),
           field(_ref, 'Referencia (opcional)'),
+          if (_method == 'SHIPPING') ...[
+            const SizedBox(height: 14),
+            const Text('Courier: Shalom · recoges en la agencia', style: TextStyle(fontWeight: FontWeight.w700)),
+            if (_agencies == null)
+              Padding(padding: const EdgeInsets.only(top: 6), child: Text(_ubigeo == null ? 'Elige tu distrito para ver las agencias cercanas.' : 'Buscando agencias…', style: const TextStyle(color: muted, fontSize: 13)))
+            else
+              RadioGroup<int>(
+                groupValue: _agencyId,
+                onChanged: (v) => setState(() {
+                  _agencyId = v;
+                  _error = null;
+                }),
+                child: Column(children: [
+                  for (final a in _agencies!)
+                    RadioListTile<int>(
+                      contentPadding: EdgeInsets.zero,
+                      value: a['id'] as int,
+                      title: Text('${a['name']}'),
+                      subtitle: Text('${a['sameDistrict'] == true ? 'En tu distrito' : 'A ${a['km']} km'} · ${a['address']}'),
+                    ),
+                ]),
+              ),
+          ],
           const SizedBox(height: 6),
           const Text('Solo la tienda verá tu dirección, para enviarte el pedido.', style: TextStyle(color: muted, fontSize: 12)),
         ],
@@ -2306,7 +2400,7 @@ Widget deliveryInfo(Json o) {
       const SizedBox(height: 4),
       if (method == 'PICKUP' && store?['pickupAddress'] != null) Text('Recoge en: ${store!['pickupAddress']}', style: const TextStyle(fontSize: 13)),
       if (a != null)
-        Text('${a['name']} · ${a['phone']}\n${a['line']}, ${a['district']}, ${a['city']}${a['reference'] == null ? '' : '\nRef.: ${a['reference']}'}',
+        Text('${a['name']} · ${a['phone']}\n${a['line']}, ${a['district']}, ${a['city']}${a['reference'] == null ? '' : '\nRef.: ${a['reference']}'}${a['agency'] == null ? '' : '\nRecoge en agencia ${a['courier']}: ${a['agency']}'}',
             style: const TextStyle(fontSize: 13, height: 1.35)),
       if (o['trackingCode'] != null) Padding(padding: const EdgeInsets.only(top: 6), child: SelectableText('Seguimiento: ${o['trackingCode']}', style: const TextStyle(fontWeight: FontWeight.w600))),
     ]),

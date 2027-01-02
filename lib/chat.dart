@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'api.dart';
-import 'main.dart' show Busy;
+import 'main.dart' show Busy, requireAccount;
 import 'package:socket_io_client/socket_io_client.dart' as io;
 import 'social.dart' show openProfile, showReportSheet;
 import 'theme.dart';
@@ -12,6 +12,9 @@ typedef Json = Map<String, dynamic>;
 
 /// Chats con mensajes sin leer (globo de la pestaña Chat).
 final chatUnread = ValueNotifier<int>(0);
+
+/// La conversación que está en pantalla: su push no necesita avisar.
+String? visibleChatId;
 Future<void> refreshChatUnread() async {
   try {
     chatUnread.value = ((await api.request('GET', '/chats/unread')) as Json)['chats'] as int;
@@ -55,11 +58,12 @@ String _when(String iso) {
 }
 
 /// Abre (o crea) el chat con un amigo.
-Future<void> openChat(BuildContext context, String userId) async {
+Future<void> openChat(BuildContext context, String userId, {String? draft}) async {
+  if (api.user.value == null) return requireAccount(context, 'para escribir');
   final nav = Navigator.of(context), messenger = ScaffoldMessenger.of(context);
   try {
     final c = await api.request('POST', '/chats', body: {'userId': userId}) as Json;
-    await nav.push(MaterialPageRoute(builder: (_) => ChatScreen(id: c['id'] as String, other: c['other'] as Json)));
+    await nav.push(MaterialPageRoute(builder: (_) => ChatScreen(id: c['id'] as String, other: c['other'] as Json, draft: draft)));
     refreshChatUnread();
   } catch (e) {
     messenger.showSnackBar(SnackBar(content: Text(errorText(e))));
@@ -154,7 +158,7 @@ class _ChatsScreenState extends State<ChatsScreen> with Busy {
                 const SizedBox(height: 16),
                 Text('Tus mensajes', style: display(22)),
                 const SizedBox(height: 6),
-                const Text('Escríbele a tus amigos: personas que se siguen mutuamente contigo.', textAlign: TextAlign.center, style: TextStyle(color: muted)),
+                const Text('Aquí verás tus conversaciones con tiendas y amigos.', textAlign: TextAlign.center, style: TextStyle(color: muted)),
                 const SizedBox(height: 16),
                 FilledButton.icon(onPressed: _newChat, icon: const Icon(Icons.edit_square), label: const Text('Escribir a un amigo')),
               ]),
@@ -269,8 +273,9 @@ class _FriendPickerState extends State<_FriendPicker> {
 
 /// Conversación 1 a 1. Los mensajes llegan por el socket; además consulta cada 20 s por si se cortó.
 class ChatScreen extends StatefulWidget {
-  const ChatScreen({super.key, required this.id, required this.other});
+  const ChatScreen({super.key, required this.id, required this.other, this.draft});
   final String id;
+  final String? draft; // mensaje que llega escrito
   final Json other;
   @override
   State<ChatScreen> createState() => _ChatScreenState();
@@ -278,7 +283,7 @@ class ChatScreen extends StatefulWidget {
 
 class _ChatScreenState extends State<ChatScreen> {
   final _items = <Json>[]; // del más nuevo al más antiguo
-  final _text = TextEditingController();
+  late final _text = TextEditingController(text: widget.draft);
   Timer? _poll;
   StreamSubscription<Json>? _sub;
   bool _canWrite = true, _hasMore = false, _sending = false, _loaded = false;
@@ -287,6 +292,7 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   void initState() {
     super.initState();
+    visibleChatId = widget.id;
     _latest();
     _poll = Timer.periodic(const Duration(seconds: 20), (_) => _latest());
     // Volver a pedir (y no solo insertar) marca la conversación como leída.
@@ -295,6 +301,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   @override
   void dispose() {
+    if (visibleChatId == widget.id) visibleChatId = null;
     _poll?.cancel();
     _sub?.cancel();
     _text.dispose();
@@ -407,7 +414,7 @@ class _ChatScreenState extends State<ChatScreen> {
                           const SizedBox(height: 12),
                           Text('${o['displayName']}', style: display(20)),
                           const SizedBox(height: 4),
-                          const Text('Son amigos en Ventigo. ¡Salúdale!', style: TextStyle(color: muted)),
+                          const Text('Escribe tu primer mensaje.', style: TextStyle(color: muted)),
                         ]),
                       ),
                     )
@@ -431,7 +438,7 @@ class _ChatScreenState extends State<ChatScreen> {
             width: double.infinity,
             color: line,
             padding: const EdgeInsets.all(12),
-            child: const Text('Ya no pueden escribirse: para chatear deben seguirse mutuamente.', textAlign: TextAlign.center, style: TextStyle(color: muted)),
+            child: const Text('Ya no pueden escribirse.', textAlign: TextAlign.center, style: TextStyle(color: muted)),
           )
         else
           SafeArea(

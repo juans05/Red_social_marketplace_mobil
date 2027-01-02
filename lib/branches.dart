@@ -259,7 +259,7 @@ class BranchForm extends StatefulWidget {
 class _BranchFormState extends State<BranchForm> with Busy {
   late final Json _b = widget.branch ?? const {};
   TextEditingController _t(String k) => TextEditingController(text: '${_b[k] ?? ''}');
-  late final _name = _t('name'), _wa = _t('whatsappNumber'), _hours = _t('hours'), _pickup = _t('pickupAddress');
+  late final _name = _t('name'), _hours = _t('hours'), _pickup = _t('pickupAddress');
   late final _deliveryFee = _t('deliveryFee'), _deliveryArea = _t('deliveryArea'), _shippingFee = _t('shippingFee');
   late final _code = _t('couponCode'), _amount = _t('couponAmount'), _min = _t('couponMin');
   late final _pay = PayFields(_b);
@@ -274,7 +274,7 @@ class _BranchFormState extends State<BranchForm> with Busy {
 
   @override
   void dispose() {
-    for (final c in [_name, _wa, _hours, _pickup, _deliveryFee, _deliveryArea, _shippingFee, _code, _amount, _min]) {
+    for (final c in [_name, _hours, _pickup, _deliveryFee, _deliveryArea, _shippingFee, _code, _amount, _min]) {
       c.dispose();
     }
     _pay.dispose();
@@ -285,7 +285,6 @@ class _BranchFormState extends State<BranchForm> with Busy {
         final nav = Navigator.of(context);
         await api.request(_isNew ? 'POST' : 'PATCH', _isNew ? '/stores/me/branches' : '/stores/me/branches/${_b['id']}', body: {
           'name': _name.text.trim(),
-          'whatsappNumber': _phone(_wa),
           'hours': _v(_hours),
           'pickupAddress': _v(_pickup),
           'deliveryFee': _offersDelivery ? (_money(_deliveryFee) ?? '0') : null,
@@ -328,7 +327,6 @@ class _BranchFormState extends State<BranchForm> with Busy {
       appBar: AppBar(title: Text(_isNew ? 'Nueva sucursal' : '${_b['name']}')),
       body: ListView(padding: const EdgeInsets.fromLTRB(20, 8, 20, 24), children: [
         TextField(controller: _name, maxLength: 60, onChanged: (_) => setState(() {}), decoration: const InputDecoration(labelText: 'Nombre', hintText: 'Miraflores, Gamarra…', counterText: '')),
-        _field(_wa, 'WhatsApp de la sucursal (opcional)', type: TextInputType.phone),
         _field(_hours, 'Horario (opcional)', hint: 'Lun a sáb, 10 a. m. a 8 p. m.', max: 80),
         _title('Entregas', 'Si no pones ninguna, valen las de tu empresa.'),
         _field(_pickup, 'Dirección de recojo (opcional)', max: 200),

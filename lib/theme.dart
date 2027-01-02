@@ -1,5 +1,5 @@
 import 'dart:math' as math;
-import 'dart:ui' show PlatformDispatcher;
+import 'dart:ui' show ImageFilter, PlatformDispatcher;
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
@@ -50,8 +50,9 @@ ThemeData buildTheme(Brightness _) {
     colorScheme: scheme,
     scaffoldBackgroundColor: paper,
     textTheme: text.copyWith(
-      headlineMedium: display(28),
-      headlineSmall: display(24),
+      // Escala tipográfica (razón 1.25): 12 · 14 · 16 · 20 · 25 · 31.
+      headlineMedium: display(31),
+      headlineSmall: display(25),
       titleLarge: display(20),
     ),
     appBarTheme: AppBarTheme(
@@ -258,6 +259,29 @@ Widget netImage(String url, {double? decodeWidth, double? height, BoxFit? fit, W
     errorBuilder: (_, _, _) => fallback ?? const SizedBox(),
     loadingBuilder: loading == null ? null : (_, w, p) => p == null ? w : loading,
   );
+}
+
+/// Foto completa (sin recortar) sobre su propia luz ambiental: la misma foto, difuminada, llena el fondo.
+/// ponytail: un desenfoque por foto a la vista; si los teléfonos sencillos se traban, cambiar por un color promedio.
+class AmbientImage extends StatelessWidget {
+  const AmbientImage(this.url, {super.key, this.decodeWidth, this.fallback, this.loading});
+  final String url;
+  final double? decodeWidth;
+  final Widget? fallback, loading;
+  @override
+  Widget build(BuildContext context) => ClipRect(
+        child: Stack(fit: StackFit.expand, children: [
+          ExcludeSemantics(
+            child: RepaintBoundary(
+              child: ImageFiltered(
+                imageFilter: ImageFilter.blur(sigmaX: 24, sigmaY: 24, tileMode: TileMode.clamp),
+                child: netImage(url, decodeWidth: 24, fit: BoxFit.cover),
+              ),
+            ),
+          ),
+          netImage(url, decodeWidth: decodeWidth, fit: BoxFit.contain, fallback: fallback, loading: loading),
+        ]),
+      );
 }
 
 /// Símbolo de Ventigo (logo A «V de venta»): una V gruesa que también es un check, y el punto amarillo del EN VIVO.

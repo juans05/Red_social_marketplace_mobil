@@ -11,6 +11,7 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_color_utilities/material_color_utilities.dart' show QuantizerCelebi, Score;
 import 'api.dart';
+import 'chat.dart' show openChat;
 import 'live.dart' show openLive;
 import 'main.dart' show Busy;
 import 'shop.dart';
@@ -45,7 +46,7 @@ String readableHex(String hex) {
 
 String hexOf(Color c) => '#${(c.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}';
 
-/// Mensaje que llega escrito al abrir WhatsApp. La plantilla de la tienda usa [producto] y [precio].
+/// Mensaje que llega escrito al abrir el chat. La plantilla de la tienda usa [producto] y [precio].
 String fillTemplate(String? template, Json? product) {
   const greet = 'Hola, vi tu tienda en Ventigo';
   if (product == null) return template == null || template.contains('[producto]') || template.contains('[precio]') ? greet : template;
@@ -92,7 +93,7 @@ String hourLabel(String hhmm) {
 const _months = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'set', 'oct', 'nov', 'dic'];
 String _since(String ym) => '${_months[int.parse(ym.substring(5, 7)) - 1]} ${ym.substring(0, 4)}';
 
-/// Cuenta un toque (pregunta rápida o WhatsApp). Solo informativo: sin esperar y sin avisar si falla.
+/// Cuenta un toque (pregunta rápida o mensaje). Solo informativo: sin esperar y sin avisar si falla.
 void _tap(String slug, String kind) => unawaited(api.request('POST', '/stores/$slug/tap', body: {'kind': kind}).then((_) {}, onError: (_) {}));
 
 String _initials(String name) {
@@ -155,11 +156,12 @@ class _StoreScreenState extends State<StoreScreen> with Busy {
 
   bool _mine(Json s) => (s['owner'] as Json?)?['id'] == api.user.value?['id'];
 
-  Json get _chat => {'slug': _s!['slug'], 'whatsappNumber': _s!['whatsappNumber'], 'waTemplate': (_s!['profile'] as Json?)?['waTemplate']};
+  Json get _chat => {'slug': _s!['slug'], 'ownerId': (_s!['owner'] as Json?)?['id'], 'waTemplate': (_s!['profile'] as Json?)?['waTemplate']};
 
-  void _whatsApp([Json? product]) {
+  // El toque se sigue contando como «whatsapp», así no se pierde el historial de la tienda.
+  void _write([Json? product]) {
     _tap(widget.slug, 'whatsapp');
-    openWhatsApp(context, _s!['whatsappNumber'] as String?, fillTemplate((_s!['profile'] as Json?)?['waTemplate'] as String?, product));
+    openChat(context, (_s!['owner'] as Json)['id'] as String, draft: fillTemplate((_s!['profile'] as Json?)?['waTemplate'] as String?, product));
   }
 
   Future<void> _follow() async {
@@ -249,13 +251,13 @@ class _StoreScreenState extends State<StoreScreen> with Busy {
                   child: Text(_following ? 'Siguiendo' : 'Seguir'),
                 ),
               ),
-            if (s['whatsappNumber'] != null) ...[
-              if (!_mine(s)) const SizedBox(width: 10),
+            if (!_mine(s) && (s['owner'] as Json?)?['id'] != null) ...[
+              const SizedBox(width: 10),
               Expanded(
                 child: OutlinedButton.icon(
-                  icon: const Icon(Icons.chat, color: whatsapp, size: 18),
-                  label: const Text('WhatsApp'),
-                  onPressed: _whatsApp,
+                  icon: const Icon(Icons.chat_bubble_outline_rounded, size: 18),
+                  label: const Text('Mensaje'),
+                  onPressed: _write,
                 ),
               ),
             ],
@@ -413,8 +415,8 @@ class _StoreScreenState extends State<StoreScreen> with Busy {
               Text('${open['a']}', style: const TextStyle(height: 1.4)),
             ]),
           ),
-        if (open != null && s['whatsappNumber'] != null)
-          TextButton(onPressed: _whatsApp, child: const Text('¿No es lo que buscabas? Escríbele por WhatsApp')),
+        if (open != null && !_mine(s) && (s['owner'] as Json?)?['id'] != null)
+          TextButton(onPressed: _write, child: const Text('¿No es lo que buscabas? Escríbele')),
       ]),
     );
   }
@@ -895,7 +897,7 @@ class _StoreInfoScreenState extends State<StoreInfoScreen> with Busy {
           Container(
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(color: const Color(0xFFF7F2F5), borderRadius: BorderRadius.circular(14)),
-            child: Text('Últimos 7 días: ${taps['faq']} toques en tus preguntas · ${taps['whatsapp']} te escribieron por WhatsApp', style: const TextStyle(fontSize: 13)),
+            child: Text('Últimos 7 días: ${taps['faq']} toques en tus preguntas · ${taps['whatsapp']} te escribieron por el chat', style: const TextStyle(fontSize: 13)),
           ),
         _title('Qué se muestra en tu tienda', 'Apaga lo que no quieras que vean.'),
         for (final e in _showLabels.entries)
@@ -985,15 +987,13 @@ class _StoreInfoScreenState extends State<StoreInfoScreen> with Busy {
                 ),
             ],
           ),
-        _title('WhatsApp'),
+        _title('Chat'),
         TextField(
           controller: _template,
           maxLength: 160,
           maxLines: 2,
           decoration: const InputDecoration(labelText: 'Mensaje que te llega escrito', hintText: 'Hola, vi en Ventigo [producto] a [precio]. ¿Está disponible?', helperText: '[producto] y [precio] se llenan solos'),
         ),
-        const Text('Tip: activa «Mensaje de bienvenida» y «Mensaje de ausencia» en WhatsApp Business (Herramientas para la empresa) para responder solo fuera de tu horario.',
-            style: TextStyle(color: muted, fontSize: 12, height: 1.4)),
       ]),
     );
   }

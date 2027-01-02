@@ -7,6 +7,8 @@ void main() {
     await t.binding.setSurfaceSize(const Size(400, 1400));
     addTearDown(() => t.binding.setSurfaceSize(null));
     Object? result;
+    ubigeoTree = {'Lima': {'Lima': [['150116', 'Lince']]}};
+    addTearDown(() => ubigeoTree = null);
     await t.pumpWidget(MaterialApp(
         home: Builder(
             builder: (c) => TextButton(
@@ -15,7 +17,12 @@ void main() {
     await t.pumpAndSettle();
     await t.enterText(find.widgetWithText(TextField, 'Quién recibe'), 'Ana');
     await t.enterText(find.widgetWithText(TextField, 'Dirección (calle, número, dpto.)'), 'Av. Uno 123');
-    await t.enterText(find.widgetWithText(TextField, 'Distrito'), 'Lince');
+    for (final (label, option) in [('Departamento', 'Lima'), ('Provincia', 'Lima'), ('Distrito', 'Lince')]) {
+      await t.tap(find.widgetWithText(DropdownButtonFormField<String>, label));
+      await t.pumpAndSettle();
+      await t.tap(find.text(option).last);
+      await t.pumpAndSettle();
+    }
     await t.tap(find.text('Continuar al pago'));
     await t.pumpAndSettle();
     expect(find.text('Escribe un celular válido, por ejemplo 987 654 321'), findsOneWidget);
@@ -24,6 +31,7 @@ void main() {
     await t.tap(find.text('Continuar al pago'));
     await t.pumpAndSettle();
     expect(((result as Map)['address'] as Map)['phone'], '987654321');
+    expect(((result as Map)['address'] as Map)['ubigeo'], '150116');
   });
 
   testWidgets('a product with sizes tells you to choose one', (t) async {

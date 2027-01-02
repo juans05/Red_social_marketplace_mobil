@@ -6,6 +6,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 import 'api.dart';
 import 'live.dart' show openLive;
 import 'main.dart' show Busy;
+import 'social.dart' show videoSrc;
 import 'theme.dart';
 
 typedef Json = Map<String, dynamic>;
@@ -97,7 +98,7 @@ class _CommunitiesScreenState extends State<CommunitiesScreen> with Busy {
         ]),
         body: RefreshIndicator(
           onRefresh: _load,
-          child: ListView(padding: const EdgeInsets.fromLTRB(16, 0, 16, 24), children: [
+          child: ListView(padding: EdgeInsets.fromLTRB(16, 0, 16, 24 + MediaQuery.paddingOf(context).bottom), children: [
             errorLine(context),
             if (_mine.isNotEmpty) ...[
               Text('Tus comunidades', style: display(18)),
@@ -759,7 +760,7 @@ class _CourseScreenState extends State<CourseScreen> with Busy {
     if (_lessons.isEmpty) return;
     final v = _lessons[_open]['video'] as Json?;
     if (v == null) return setState(() {});
-    final p = _player = VideoPlayerController.networkUrl(Uri.parse(v['playbackUrl'] as String));
+    final p = _player = VideoPlayerController.networkUrl(Uri.parse(videoSrc(v['playbackUrl'] as String)));
     try {
       await p.initialize();
     } catch (_) {}

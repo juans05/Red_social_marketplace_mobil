@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:io' show File;
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:livekit_client/livekit_client.dart' as lk;
 import 'package:socket_io_client/socket_io_client.dart' as io;
 import 'ads.dart' show CreatorAdsScreen, LiveAdCard;
@@ -156,60 +158,6 @@ class _NoMoreLives extends StatelessWidget {
       );
 }
 
-/// Tarjeta de un LIVE de venta con el producto que está mostrando.
-class LiveCard extends StatelessWidget {
-  const LiveCard({super.key, required this.live});
-  final Json live;
-  @override
-  Widget build(BuildContext context) {
-    final l = live, host = l['host'] as Json, pinned = l['pinned'] as Json?;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 14),
-      child: InkWell(
-        borderRadius: card,
-        onTap: () => openLive(context, l['id'] as String),
-        child: Ink(
-          decoration: BoxDecoration(color: Colors.white, borderRadius: card, border: Border.all(color: line)),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            AspectRatio(
-              aspectRatio: 4 / 3,
-              child: ClipRRect(
-                borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-                child: Stack(fit: StackFit.expand, children: [
-                  pinned == null ? const ColoredBox(color: ink, child: Icon(Icons.sensors, color: Colors.white54, size: 48)) : productImage(pinned, radius: 0),
-                  Positioned(
-                    left: 12,
-                    top: 12,
-                    child: Row(children: [
-                      const LiveBadge(),
-                      const SizedBox(width: 6),
-                      _glass(Text('${l['viewers']} viendo', style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600))),
-                    ]),
-                  ),
-                ]),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.all(14),
-              child: Row(children: [
-                Avatar(user: host, size: 36),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text('${l['title']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700)),
-                    Text('${(l['store'] as Json?)?['name'] ?? '@${host['username']}'}', style: const TextStyle(color: muted, fontSize: 13)),
-                  ]),
-                ),
-                if (pinned != null) Text(soles(pinned['price']), style: display(17)),
-              ]),
-            ),
-          ]),
-        ),
-      ),
-    );
-  }
-}
-
 Widget _glass(Widget child, {EdgeInsets padding = const EdgeInsets.symmetric(horizontal: 8, vertical: 4), double radius = 8}) => ClipRRect(
       borderRadius: BorderRadius.circular(radius),
       child: BackdropFilter(
@@ -233,6 +181,7 @@ mixin LiveRoom<T extends StatefulWidget> on State<T> {
   List<Json> showcase = [];
   Json? get pinned => showcase.firstOrNull;
   final chat = <Json>[];
+  Json? replyingTo; // mensaje que se está respondiendo; null: comentario general
   int viewers = 0;
   bool ended = false;
   String? videoError;
@@ -305,7 +254,14 @@ mixin LiveRoom<T extends StatefulWidget> on State<T> {
       chat.add(Map<String, dynamic>.from(d as Map));
       if (chat.length > 60) chat.removeAt(0);
     });
-    on('chat_removed', (d) => chat.removeWhere((m) => m['id'] == (d as Map)['id']));
+    on('chat_removed', (d) {
+      final id = (d as Map)['id'];
+      chat.removeWhere((m) => m['id'] == id);
+      for (final m in chat) {
+        if ((m['replyTo'] as Map?)?['id'] == id) m.remove('replyTo');
+      }
+      if (replyingTo?['id'] == id) replyingTo = null;
+    });
     on('showcase', (d) => showcase = [for (final p in d as List) Map<String, dynamic>.from(p as Map)]);
     on('offer', (d) => offer = d == null ? null : Map<String, dynamic>.from(d as Map));
     on('game', (d) {
@@ -427,6 +383,10 @@ mixin LiveRoom<T extends StatefulWidget> on State<T> {
     r?.dispose();
   }
 
+  /// Transmite desde OBS (apaisado): el video va arriba y los comentarios debajo. Se sabe por quién publica y no por
+  /// el tamaño: la cámara de un celular en vertical puede anunciarse como apaisada.
+  bool get wide => room?.remoteParticipants.values.any((p) => p.identity.startsWith('obs-')) ?? false;
+
   lk.VideoTrack? get videoTrack {
     final r = room;
     if (r == null) return null;
@@ -452,7 +412,20 @@ mixin LiveRoom<T extends StatefulWidget> on State<T> {
   }
 
   /// Campo para comentar (quien mira) o responder (quien transmite).
-  Widget chatInput({String hint = 'Comenta…'}) => _glass(
+  Widget chatInput({String hint = 'Comenta…'}) => Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (replyingTo != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: _glass(
+              Row(mainAxisSize: MainAxisSize.min, children: [
+                Flexible(child: Text('Respondiendo a @${(replyingTo!['user'] as Map)['username']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 13))),
+                IconButton(tooltip: 'Cancelar respuesta', visualDensity: VisualDensity.compact, onPressed: () => setState(() => replyingTo = null), icon: const Icon(Icons.close, size: 16, color: Colors.white)),
+              ]),
+              padding: const EdgeInsets.only(left: 12),
+              radius: 999,
+            ),
+          ),
+        _glass(
         TextField(
           controller: chatText,
           enabled: !ended,
@@ -479,13 +452,15 @@ mixin LiveRoom<T extends StatefulWidget> on State<T> {
         ),
         padding: EdgeInsets.zero,
         radius: 999,
-      );
+        ),
+      ]);
 
   void sendChat(String text) {
     if (text.trim().isEmpty) return;
     // Parece un «lo quiero»: se ve «Separando…» al instante y el servidor confirma (nunca «es tuyo» antes).
     if (commentToHold && !(live?['isHost'] == true) && _looksLikeHold(text) && !text.contains('?')) showNotice({'status': 'PENDING'});
-    socket?.emitWithAck('chat', {'liveId': liveId, 'body': text.trim()}, ack: _onHoldAck);
+    socket?.emitWithAck('chat', {'liveId': liveId, 'body': text.trim(), if (replyingTo != null) 'replyToId': replyingTo!['id']}, ack: _onHoldAck);
+    if (replyingTo != null) setState(() => replyingTo = null);
   }
 
   static final _usualHold = RegExp(r'^\s*(lo\s+(quiero|kiero)|m[ií]o|separo|#?\d{1,3})(\s|$|!)', caseSensitive: false);
@@ -617,7 +592,7 @@ mixin LiveRoom<T extends StatefulWidget> on State<T> {
 
   Widget videoLayer() {
     final t = videoTrack ?? (_previewPublished ? null : preview); // ya publicada, pausar muestra el aviso
-    if (t != null) return lk.VideoTrackRenderer(t, fit: lk.VideoViewFit.cover);
+    if (t != null) return lk.VideoTrackRenderer(t, fit: wide ? lk.VideoViewFit.contain : lk.VideoViewFit.cover);
     return DecoratedBox(
       decoration: const BoxDecoration(gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0xFF2A2320), ink])),
       child: Center(
@@ -641,20 +616,40 @@ mixin LiveRoom<T extends StatefulWidget> on State<T> {
         shaderCallback: (r) => const LinearGradient(begin: Alignment.topCenter, end: Alignment.center, colors: [Colors.transparent, Colors.black]).createShader(r),
         blendMode: BlendMode.dstIn,
         child: ListView(reverse: true, padding: EdgeInsets.zero, shrinkWrap: true, children: [
-          for (final m in chat.reversed.take(8))
+          for (final m in chat.reversed.take(wide ? 30 : 8))
             Padding(
               padding: const EdgeInsets.only(top: 6),
               child: Align(
                 alignment: Alignment.centerLeft,
-                child: _glass(
-                  RichText(
-                    text: TextSpan(style: const TextStyle(color: Colors.white, fontSize: 14, height: 1.3), children: [
-                      TextSpan(text: '${(m['user'] as Map)['username']}  ', style: const TextStyle(fontWeight: FontWeight.w700, color: Color(0xFFFFD9CE))),
-                      TextSpan(text: '${m['body']}'),
-                    ]),
+                // Tocar un mensaje es responderlo. Los avisos de regalos no se responden.
+                child: Semantics(
+                  button: true,
+                  hint: 'Responder',
+                  child: GestureDetector(
+                    onTap: ended || '${m['id']}'.startsWith('gift-')
+                        ? null
+                        : () {
+                            if (api.user.value == null) {
+                              requireAccount(context, 'para comentar');
+                            } else {
+                              setState(() => replyingTo = m);
+                            }
+                          },
+                    child: _glass(
+                      Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        if (m['replyTo'] case final Map q)
+                          Text('↪ @${q['username']}: ${q['body']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                        RichText(
+                          text: TextSpan(style: const TextStyle(color: Colors.white, fontSize: 14, height: 1.3), children: [
+                            TextSpan(text: '${(m['user'] as Map)['username']}  ', style: const TextStyle(fontWeight: FontWeight.w700, color: Color(0xFFFFD9CE))),
+                            TextSpan(text: '${m['body']}'),
+                          ]),
+                        ),
+                      ]),
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                      radius: 16,
+                    ),
                   ),
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                  radius: 16,
                 ),
               ),
             ),
@@ -883,11 +878,12 @@ class _LiveViewerScreenState extends State<LiveViewerScreen> with LiveRoom {
   @override
   Widget build(BuildContext context) {
     final commerce = live?['mode'] == 'COMMERCE';
+    final typing = wide && MediaQuery.viewInsetsOf(context).bottom > 0; // con el teclado, el chat necesita el espacio
     return Scaffold(
       backgroundColor: ink,
       resizeToAvoidBottomInset: true,
       body: Stack(fit: StackFit.expand, children: [
-        videoLayer(),
+        if (!wide) videoLayer(),
         const DecoratedBox(
           decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment(0, 0.1), end: Alignment.bottomCenter, colors: [Colors.transparent, Color(0xCC000000)])),
         ),
@@ -903,12 +899,16 @@ class _LiveViewerScreenState extends State<LiveViewerScreen> with LiveRoom {
                     onPressed: () => withAccount(context, 'para denunciar', () => showReportSheet(context, liveId, targetType: 'LIVE')),
                   ),
               ]),
+              if (wide) Padding(padding: const EdgeInsets.only(top: 8), child: AspectRatio(aspectRatio: 16 / 9, child: videoLayer())),
               if (_error != null) Padding(padding: const EdgeInsets.all(16), child: Text(_error!, style: const TextStyle(color: Colors.white))),
               const SizedBox(height: 10),
               offerBanner(),
               yapaBanner(),
               heldPillLayer(),
-              const Spacer(),
+              if (!wide) const Spacer(),
+              if (wide && !ended && widget.active && !typing) LiveAdCard(liveId: liveId),
+              if (wide && commerce && !ended && showcase.isNotEmpty && !typing) ...[const SizedBox(height: 10), _showcaseRail()],
+              if (wide) Expanded(child: Align(alignment: Alignment.bottomLeft, child: (opt('showChat') || _chatOpen) ? chatLayer() : null)),
               if (game != null) _gameCard(),
               if (challenge != null)
                 ChallengeCard(key: ValueKey(challenge!['id']), challenge: challenge!, isHost: live?['isHost'] == true)
@@ -929,9 +929,9 @@ class _LiveViewerScreenState extends State<LiveViewerScreen> with LiveRoom {
                   padding: const EdgeInsets.only(bottom: 12),
                   child: _glass(const Text('El LIVE terminó. Lo que separaste sigue en tu Bolsa.', style: TextStyle(color: Colors.white)), padding: const EdgeInsets.all(12), radius: 14),
                 ),
-              if (opt('showChat') || _chatOpen) ConstrainedBox(constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.28), child: chatLayer()),
-              if (!ended && widget.active) LiveAdCard(liveId: liveId),
-              if (commerce && !ended && showcase.isNotEmpty) ...[const SizedBox(height: 10), _showcaseRail()],
+              if (!wide && (opt('showChat') || _chatOpen)) ConstrainedBox(constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.28), child: chatLayer()),
+              if (!wide && !ended && widget.active) LiveAdCard(liveId: liveId),
+              if (!wide && commerce && !ended && showcase.isNotEmpty) ...[const SizedBox(height: 10), _showcaseRail()],
               noticeLayer(),
               const SizedBox(height: 10),
               Row(children: [
@@ -1262,7 +1262,8 @@ enum CreateMode { video, live }
 
 /// Estudio a pantalla completa: vista previa de la cámara, herramientas con ícono y pestañas VIDEO · LIVE · COMUNIDAD.
 class CreateScreen extends StatefulWidget {
-  const CreateScreen({super.key, this.mode = CreateMode.live, this.commerce = false});
+  const CreateScreen({super.key, this.mode = CreateMode.live, this.commerce = false, this.scheduled});
+  final Json? scheduled; // LIVE programado que se va a abrir: {id, title, mode}
   final CreateMode mode;
   final bool commerce;
   @override
@@ -1291,11 +1292,21 @@ class _CreateScreenState extends State<CreateScreen> with Busy {
   lk.LocalVideoTrack? _cam;
   var _pos = lk.CameraPosition.front;
   bool _noCamera = false;
+  // «Crear emisión»: los mismos tres pasos de la web, antes de abrir la cámara.
+  late bool _details = widget.mode == CreateMode.live && widget.scheduled == null;
+  DateTime? _when; // null: se transmite ahora
+  int _step = 0;
+  XFile? _thumb;
+  bool _rules = false;
 
   @override
   void initState() {
     super.initState();
-    if (_mode == CreateMode.live) _startCamera(); // el short se sube desde la galería: no necesita cámara
+    if (widget.scheduled case final s?) {
+      _title.text = '${s['title']}';
+      _commerce = s['mode'] == 'COMMERCE';
+      _startCamera();
+    }
     api.request('GET', '/credits/me').then((r) {
       if (mounted) setState(() => _credits = (r as Json)['balanceSeconds'] as int?);
     }).catchError((_) {});
@@ -1380,13 +1391,17 @@ class _CreateScreenState extends State<CreateScreen> with Busy {
     await run(() async {
       final nav = Navigator.of(context);
       final Json l;
+      final thumb = _thumb == null ? null : await api.uploadMedia('cover', _thumb!.path);
       try {
-        l = await api.request('POST', '/lives', body: {
+        l = widget.scheduled != null
+            ? await api.request('POST', '/lives/${widget.scheduled!['id']}/open') as Json
+            : await api.request('POST', '/lives', body: {
+          'thumbnailPublicId': ?thumb,
           'title': _title.text.trim(),
           'mode': _commerce ? 'COMMERCE' : 'SOCIAL',
           'visibility': _commerce ? 'PUBLIC' : _audience,
           if (_description.text.trim().isNotEmpty) 'description': _description.text.trim(),
-          'rulesAccepted': true, // vio el aviso de música justo encima del botón: queda registrado
+          'rulesAccepted': true, // marcó la casilla en «Visibilidad» y vio el aviso de música
           if (_commerce && _sellStore != null) 'storeId': _sellStore!['storeId'],
           if (_commerce && (_chosen.length > 1 || _chosen.any((s) => s['branchId'] != null))) 'sellers': sellerRefs(_sellStores, _selling),
         }) as Json;
@@ -1424,6 +1439,7 @@ class _CreateScreenState extends State<CreateScreen> with Busy {
 
   @override
   Widget build(BuildContext context) {
+    if (_details) return _wizard();
     final cam = _cam;
     return Scaffold(
       backgroundColor: Colors.black,
@@ -1462,6 +1478,11 @@ class _CreateScreenState extends State<CreateScreen> with Busy {
               padding: const EdgeInsets.fromLTRB(4, 4, 12, 0),
               child: Row(children: [
                 IconButton(tooltip: 'Cerrar', icon: const Icon(Icons.close_rounded, color: Colors.white, size: 30), onPressed: () => Navigator.pop(context)),
+                if (_mode == CreateMode.live)
+                  IconButton(tooltip: 'Editar detalles', icon: const Icon(Icons.edit_note_rounded, color: Colors.white, size: 30), onPressed: () => setState(() {
+                        _details = true;
+                        _step = 0;
+                      })),
                 const Spacer(),
                 if (_mode == CreateMode.live && _commerce && _credits != null && (_sellStore?['own'] as bool? ?? true))
                   _glass(
@@ -1485,6 +1506,234 @@ class _CreateScreenState extends State<CreateScreen> with Busy {
           ]),
         ),
       ]),
+    );
+  }
+
+  static const _steps = ['Detalles', 'Personalización', 'Visibilidad'];
+
+  Future<void> _pickThumb() async {
+    final f = await ImagePicker().pickImage(source: ImageSource.gallery, maxWidth: 1600, imageQuality: 85);
+    if (f != null && mounted) setState(() => _thumb = f);
+  }
+
+  Future<void> _pickWhen() async {
+    final now = DateTime.now();
+    final day = await showDatePicker(context: context, initialDate: _when ?? now, firstDate: now, lastDate: now.add(const Duration(days: 30)));
+    if (day == null || !mounted) return;
+    final time = await showTimePicker(context: context, initialTime: TimeOfDay.fromDateTime(_when ?? now.add(const Duration(hours: 1))));
+    if (time != null && mounted) setState(() => _when = DateTime(day.year, day.month, day.day, time.hour, time.minute));
+  }
+
+  Future<void> _schedule() => run(() async {
+        final nav = Navigator.of(context), messenger = ScaffoldMessenger.of(context);
+        final thumb = _thumb == null ? null : await api.uploadMedia('cover', _thumb!.path);
+        final l = await api.request('POST', '/lives', body: {
+          'thumbnailPublicId': ?thumb,
+          'title': _title.text.trim(),
+          'mode': _commerce ? 'COMMERCE' : 'SOCIAL',
+          'visibility': _commerce ? 'PUBLIC' : _audience,
+          if (_description.text.trim().isNotEmpty) 'description': _description.text.trim(),
+          'rulesAccepted': true,
+          'scheduledAt': _when!.toUtc().toIso8601String(),
+          if (_commerce && _sellStore != null) 'storeId': _sellStore!['storeId'],
+          if (_commerce && (_chosen.length > 1 || _chosen.any((s) => s['branchId'] != null))) 'sellers': sellerRefs(_sellStores, _selling),
+        }) as Json;
+        final changed = <String, Object>{
+          for (final e in _opts.entries) if (e.value != _defaultOpts[e.key]) e.key: e.value,
+          if (_commerce && _keyword.text.trim().isNotEmpty) 'keyword': _keyword.text.trim(),
+        };
+        // Si fallan las opciones, el LIVE igual quedó programado: se cambian al transmitir.
+        if (changed.isNotEmpty) await api.request('PATCH', '/lives/${l['id']}/settings', body: changed).then((_) {}, onError: (_) {});
+        messenger.showSnackBar(SnackBar(content: Text('LIVE programado para ${liveWhen(_when!)}')));
+        nav.pop();
+      });
+
+  void _next() {
+    FocusManager.instance.primaryFocus?.unfocus();
+    if (_step < 2) return setState(() => _step++);
+    if (_when != null) {
+      _schedule();
+      return;
+    }
+    setState(() => _details = false);
+    if (_cam == null) _startCamera(); // recién aquí se pide la cámara
+  }
+
+  Widget _wizard() {
+    const panel = Color(0xFF212121);
+    final ready = switch (_step) { 0 => _title.text.trim().length >= 3, 1 => true, _ => _rules };
+    Widget heading(String title, String sub) => Padding(
+          padding: const EdgeInsets.only(top: 20, bottom: 8),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+            if (sub.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: Text(sub, style: const TextStyle(color: Colors.white60, fontSize: 13))),
+          ]),
+        );
+    Widget option(String key, String title) => CheckboxListTile(
+          value: _opts[key],
+          onChanged: (v) => setState(() => _opts[key] = v!),
+          title: Text(title, style: const TextStyle(fontSize: 15)),
+          controlAffinity: ListTileControlAffinity.leading,
+          contentPadding: EdgeInsets.zero,
+        );
+    Widget audience(String value, String title, String sub) => ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: Icon((_commerce ? 'PUBLIC' : _audience) == value ? Icons.radio_button_checked_rounded : Icons.radio_button_off_rounded),
+          title: Text(title),
+          subtitle: Text(sub, style: const TextStyle(color: Colors.white60)),
+          onTap: () => setState(() => _audience = value),
+        );
+
+    final pages = [
+      [
+        TextField(
+          controller: _title,
+          maxLength: 80,
+          onChanged: (_) => setState(() {}),
+          decoration: const InputDecoration(labelText: 'Título (obligatorio)', hintText: 'Añade un título que describa tu emisión'),
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _description,
+          maxLength: 300,
+          minLines: 4,
+          maxLines: 6,
+          decoration: const InputDecoration(labelText: 'Descripción', alignLabelWithHint: true, hintText: 'Cuenta de qué va tu emisión'),
+        ),
+        heading('Tipo de emisión', 'De venta: con vitrina y pedidos (tienda aprobada y con minutos). Social: para conversar.'),
+        SegmentedButton<bool>(
+          segments: const [ButtonSegment(value: true, label: Text('De venta')), ButtonSegment(value: false, label: Text('Social'))],
+          selected: {_commerce},
+          onSelectionChanged: (v) => setState(() => _commerce = v.first),
+        ),
+        heading('Miniatura', 'Sube una imagen que muestre de qué trata tu emisión. Es la que se ve antes de entrar.'),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: InkWell(
+            onTap: _pickThumb,
+            borderRadius: BorderRadius.circular(8),
+            child: Container(
+              width: 200,
+              height: 112,
+              clipBehavior: Clip.antiAlias,
+              decoration: BoxDecoration(border: Border.all(color: Colors.white38), borderRadius: BorderRadius.circular(8)),
+              child: _thumb == null
+                  ? const Column(mainAxisAlignment: MainAxisAlignment.center, children: [Icon(Icons.add_photo_alternate_outlined), SizedBox(height: 6), Text('Subir miniatura')])
+                  : Image.file(File(_thumb!.path), fit: BoxFit.cover),
+            ),
+          ),
+        ),
+        if (_thumb != null) Align(alignment: Alignment.centerLeft, child: TextButton(onPressed: () => setState(() => _thumb = null), child: const Text('Quitar miniatura'))),
+      ],
+      [
+        const Text('Ajustes para adaptar tu emisión a lo que necesitas.', style: TextStyle(color: Colors.white60)),
+        heading('Chat en directo', ''),
+        option('showChat', 'Mostrar el chat a quienes miran'),
+        if (_commerce) ...[
+          heading('Ventas', ''),
+          option('commentToHold', 'Separar escribiendo en el chat («lo quiero», «mío»)'),
+          option('announce', 'Avisar «Alguien separó…», sin decir quién'),
+          TextField(
+            controller: _keyword,
+            maxLength: 20,
+            inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[\p{L} ]', unicode: true))],
+            decoration: const InputDecoration(labelText: 'Palabra clave para separar (opcional)', hintText: 'yo'),
+          ),
+        ],
+        heading('Participación', ''),
+        option('acceptsChallenges', 'Aceptar retos de quienes miran'),
+      ],
+      [
+        const Text('Decide quién puede ver tu emisión.', style: TextStyle(color: Colors.white60)),
+        const SizedBox(height: 8),
+        audience('PUBLIC', 'Público', 'Toda la comunidad puede ver tu emisión'),
+        if (_commerce)
+          const Text('Las emisiones de venta son siempre públicas.', style: TextStyle(color: Colors.white60))
+        else ...[
+          audience('FRIENDS', 'Amigos', 'Las personas que sigues y te siguen'),
+          audience('CLOSE_FRIENDS', 'Súper amigos', 'Solo tu lista de súper amigos'),
+        ],
+        const SizedBox(height: 12),
+        CheckboxListTile(
+          value: _rules,
+          onChanged: (v) => setState(() => _rules = v!),
+          title: const Text('No usaré música ajena y cumpliré las normas', style: TextStyle(fontSize: 15)),
+          controlAffinity: ListTileControlAffinity.leading,
+          contentPadding: EdgeInsets.zero,
+        ),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.event_outlined),
+          title: Text(_when == null ? 'Programar para más tarde' : 'Programado: ${liveWhen(_when!)}'),
+          subtitle: const Text('Tus seguidores reciben un aviso y un recordatorio', style: TextStyle(color: Colors.white60)),
+          trailing: _when == null ? null : IconButton(tooltip: 'Transmitir ahora', icon: const Icon(Icons.close_rounded), onPressed: () => setState(() => _when = null)),
+          onTap: _pickWhen,
+        ),
+        if (error != null) Text(error!, style: const TextStyle(color: Color(0xFFFFB4A3))),
+      ],
+    ];
+
+    return Theme(
+      data: ThemeData(
+        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF3EA6FF), brightness: Brightness.dark).copyWith(surface: panel),
+        scaffoldBackgroundColor: panel,
+        inputDecorationTheme: const InputDecorationTheme(border: OutlineInputBorder(), floatingLabelBehavior: FloatingLabelBehavior.always),
+      ),
+      child: PopScope(
+        canPop: _step == 0,
+        onPopInvokedWithResult: (popped, _) {
+          if (!popped) setState(() => _step--);
+        },
+        child: Scaffold(
+          appBar: AppBar(
+            backgroundColor: panel,
+            title: const Text('Crear emisión'),
+            automaticallyImplyLeading: false,
+            actions: [IconButton(tooltip: 'Cerrar', icon: const Icon(Icons.close_rounded), onPressed: () => Navigator.of(context).pop())],
+          ),
+          body: Column(children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+              child: Row(children: [
+                for (var i = 0; i < _steps.length; i++)
+                  Expanded(
+                    child: Column(children: [
+                      FittedBox(fit: BoxFit.scaleDown, child: Text(_steps[i], style: TextStyle(fontWeight: FontWeight.w600, color: i <= _step ? Colors.white : Colors.white38))),
+                      const SizedBox(height: 6),
+                      Row(children: [
+                        Expanded(child: Container(height: 2, color: i == 0 ? Colors.transparent : (i <= _step ? Colors.white : Colors.white24))),
+                        Icon(i < _step ? Icons.circle : Icons.radio_button_unchecked_rounded, size: 18, color: i <= _step ? Colors.white : Colors.white38),
+                        Expanded(child: Container(height: 2, color: i == 2 ? Colors.transparent : (i < _step ? Colors.white : Colors.white24))),
+                      ]),
+                    ]),
+                  ),
+              ]),
+            ),
+            Expanded(
+              child: ListView(key: ValueKey(_step), padding: const EdgeInsets.fromLTRB(20, 12, 20, 24), children: [
+                Text(_steps[_step], style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800)),
+                const SizedBox(height: 16),
+                ...pages[_step],
+              ]),
+            ),
+            SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                child: Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+                  if (_step > 0) TextButton(onPressed: () => setState(() => _step--), child: const Text('Atrás')),
+                  const SizedBox(width: 10),
+                  FilledButton(
+                    style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: Colors.black),
+                    onPressed: ready && !loading ? _next : null,
+                    child: Text(_step < 2 ? 'Siguiente' : (_when == null ? 'Hecho' : 'Programar')),
+                  ),
+                ]),
+              ),
+            ),
+          ]),
+        ),
+      ),
     );
   }
 
@@ -2568,3 +2817,64 @@ Widget _holdPicker(int value, ValueChanged<int> onChanged) => ListTile(
         onChanged: (m) => m == null ? null : onChanged(m),
       ),
     );
+
+/// «jue 3 ene, 7:05 p. m.» en la hora del teléfono.
+String liveWhen(DateTime at) {
+  final d = at.toLocal();
+  const days = ['lun', 'mar', 'mié', 'jue', 'vie', 'sáb', 'dom'];
+  const months = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'set', 'oct', 'nov', 'dic'];
+  final hour = d.hour % 12 == 0 ? 12 : d.hour % 12;
+  return '${days[d.weekday - 1]} ${d.day} ${months[d.month - 1]}, $hour:${'${d.minute}'.padLeft(2, '0')} ${d.hour < 12 ? 'a. m.' : 'p. m.'}';
+}
+
+/// Los LIVE programados que me tocan; en los míos, empezar o cancelar.
+class UpcomingLivesScreen extends StatefulWidget {
+  const UpcomingLivesScreen({super.key});
+  @override
+  State<UpcomingLivesScreen> createState() => _UpcomingLivesScreenState();
+}
+
+class _UpcomingLivesScreenState extends State<UpcomingLivesScreen> with Busy {
+  List<Json> _items = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() => run(() async => _items = ((await api.request('GET', '/lives/scheduled')) as List).cast<Json>());
+
+  Future<void> _cancel(String id) => run(() async {
+        await api.request('DELETE', '/lives/$id/schedule');
+        _items.removeWhere((l) => l['id'] == id);
+      });
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('LIVE programados')),
+        body: RefreshIndicator(
+          onRefresh: _load,
+          child: ListView(children: [
+            errorLine(context),
+            if (!loading && _items.isEmpty) const Padding(padding: EdgeInsets.all(32), child: Text('No hay LIVE programados', textAlign: TextAlign.center, style: TextStyle(color: muted))),
+            for (final l in _items)
+              ListTile(
+                leading: const Icon(Icons.event_outlined),
+                title: Text('${l['title']}'),
+                subtitle: Text('${liveWhen(DateTime.parse(l['scheduledAt'] as String))} · @${(l['host'] as Json)['username']}'),
+                trailing: l['mine'] == true
+                    ? Row(mainAxisSize: MainAxisSize.min, children: [
+                        IconButton(tooltip: 'Cancelar LIVE', icon: const Icon(Icons.delete_outline), onPressed: loading ? null : () => _cancel(l['id'] as String)),
+                        FilledButton(
+                          style: FilledButton.styleFrom(minimumSize: const Size(0, 36)),
+                          onPressed: () => Navigator.of(context).pushReplacement(MaterialPageRoute(fullscreenDialog: true, builder: (_) => CreateScreen(scheduled: l))),
+                          child: const Text('Empezar'),
+                        ),
+                      ])
+                    : null,
+              ),
+          ]),
+        ),
+      );
+}

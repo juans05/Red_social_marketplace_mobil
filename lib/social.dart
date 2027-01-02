@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show ImageFilter;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:qr_flutter/qr_flutter.dart';
@@ -15,6 +17,8 @@ import 'api.dart';
 import 'chat.dart';
 import 'challenges.dart' show ChallengesScreen, levelBadge;
 import 'earnings.dart' show EarningsScreen;
+import 'push.dart' show openNotice;
+import 'saved.dart';
 import 'communities.dart';
 import 'filters.dart' show fetchCategories;
 import 'live.dart';
@@ -34,6 +38,9 @@ final notifUnread = ValueNotifier<int>(0);
 
 /// El último short publicado desde esta app: Perfil lo muestra al instante.
 final shortPublished = ValueNotifier<Json?>(null);
+
+/// Llegó un aviso de comentario en este video (id): la hoja abierta se vuelve a pedir.
+final commentEvents = StreamController<String>.broadcast();
 
 Future<void> refreshNotifUnread() async {
   if (api.user.value == null) return;
@@ -92,15 +99,10 @@ class _ShellState extends State<Shell> {
   @override
   Widget build(BuildContext context) {
     final user = widget.user;
-    // Solo íconos (el nombre queda para lectores de pantalla); el activo va relleno y con un punto debajo.
-    Widget mark(Widget icon, bool on) => Column(mainAxisSize: MainAxisSize.min, children: [
-          icon,
-          const SizedBox(height: 4),
-          Container(width: 5, height: 5, decoration: BoxDecoration(shape: BoxShape.circle, color: on ? ink : Colors.transparent)),
-        ]);
-    NavigationDestination dest(String label, Widget icon, Widget selected) =>
-        NavigationDestination(icon: mark(icon, false), selectedIcon: mark(selected, true), label: label, tooltip: label);
+    // Solo íconos (el nombre queda para lectores de pantalla); la pantalla actual va en una píldora fucsia.
+    NavigationDestination dest(String label, Widget icon, Widget selected) => NavigationDestination(icon: icon, selectedIcon: selected, label: label, tooltip: label);
     return Scaffold(
+      extendBody: true, // el contenido pasa por debajo del vidrio
       body: IndexedStack(index: _tab, children: [
         const HomeScreen(),
         const ExploreScreen(),
@@ -108,21 +110,36 @@ class _ShellState extends State<Shell> {
         const ShopTab(),
         user == null ? const GuestProfile() : MyProfileScreen(user: user),
       ]),
-      bottomNavigationBar: DecoratedBox(
+      bottomNavigationBar: SafeArea(
+        minimum: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+        child: DecoratedBox(
         decoration: BoxDecoration(
-          color: Colors.white,
-          border: Border(top: BorderSide(color: ink.withValues(alpha: 0.18))),
-          boxShadow: [BoxShadow(color: ink.withValues(alpha: 0.14), blurRadius: 16, offset: const Offset(0, -4))],
+          borderRadius: card,
+          boxShadow: [BoxShadow(color: const Color(0xFF6D28D9).withValues(alpha: 0.38), blurRadius: 24, offset: const Offset(0, 8))],
         ),
+        child: ClipRRect(
+        borderRadius: card,
+        child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+        child: MediaQuery.removePadding(
+        context: context,
+        removeBottom: true,
+        removeTop: true, // si no, la barra reserva arriba el alto de la barra de estado
+        child: DecoratedBox(
+        // Degradado «fiesta»: violeta a fucsia; los íconos blancos se leen en todo el ancho (más de 4.5:1).
+        decoration: const BoxDecoration(gradient: LinearGradient(colors: [Color(0xF23B1291), Color(0xF27C27C9), Color(0xF2D6006A)])),
+        child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8), // la píldora no toca el borde
         child: NavigationBarTheme(
           data: NavigationBarTheme.of(context).copyWith(
-            backgroundColor: Colors.white,
-            indicatorColor: Colors.transparent,
-            iconTheme: WidgetStateProperty.resolveWith((s) => IconThemeData(color: s.contains(WidgetState.selected) ? ink : muted)),
+            backgroundColor: Colors.transparent,
+            indicatorColor: amarillo,
+            indicatorShape: const StadiumBorder(),
+            iconTheme: WidgetStateProperty.resolveWith((s) => IconThemeData(color: s.contains(WidgetState.selected) ? ink : Colors.white)),
           ),
           child: NavigationBar(
             labelBehavior: NavigationDestinationLabelBehavior.alwaysHide,
-            height: 60,
+            height: 64,
             selectedIndex: _tab,
             onDestinationSelected: _select,
             destinations: [
@@ -133,7 +150,7 @@ class _ShellState extends State<Shell> {
                 'Tienda',
                 ValueListenableBuilder(
                   valueListenable: holdsCount,
-                  builder: (_, n, _) => Badge(isLabelVisible: n > 0, label: Text('$n'), backgroundColor: fucsia, textColor: ink, child: const Icon(Icons.storefront_outlined, size: 26)),
+                  builder: (_, n, _) => Badge(isLabelVisible: n > 0, label: Text('$n'), backgroundColor: Colors.white, textColor: ink, child: const Icon(Icons.storefront_outlined, size: 26)),
                 ),
                 const Icon(Icons.storefront_rounded, size: 26),
               ),
@@ -152,6 +169,12 @@ class _ShellState extends State<Shell> {
               ),
             ],
           ),
+        ),
+        ),
+        ),
+        ),
+        ),
+        ),
         ),
       ),
     );
@@ -298,16 +321,7 @@ class _HomeScreenState extends State<HomeScreen> {
             SliverToBoxAdapter(
               child: _lives.isEmpty
                   ? const _GoLiveTile()
-                  : SizedBox(
-                      height: 156,
-                      child: ListView.separated(
-                        scrollDirection: Axis.horizontal,
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
-                        itemCount: _lives.length,
-                        separatorBuilder: (_, _) => const SizedBox(width: 10),
-                        itemBuilder: (_, i) => _LiveTile(live: _lives[i], lives: _lives),
-                      ),
-                    ),
+                  : LiveRow(lives: _lives),
             ),
             SliverToBoxAdapter(
               child: Padding(
@@ -328,7 +342,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
             SliverToBoxAdapter(
               child: Padding(
-                padding: const EdgeInsets.all(24),
+                padding: EdgeInsets.fromLTRB(24, 24, 24, 24 + MediaQuery.paddingOf(context).bottom),
                 child: _loading
                     ? const Center(child: VentigoLoader())
                     : _error != null
@@ -425,6 +439,24 @@ class _GoLiveTileState extends State<_GoLiveTile> with SingleTickerProviderState
               const Icon(Icons.chevron_right_rounded, color: muted),
             ]),
           ),
+        ),
+      );
+}
+
+/// Fila «En vivo ahora» de Inicio y de Tienda: tarjetas chicas que se deslizan de lado.
+class LiveRow extends StatelessWidget {
+  const LiveRow({super.key, required this.lives, this.padding = const EdgeInsets.symmetric(horizontal: 16)});
+  final List<Json> lives;
+  final EdgeInsets padding;
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        height: 156,
+        child: ListView.separated(
+          scrollDirection: Axis.horizontal,
+          padding: padding,
+          itemCount: lives.length,
+          separatorBuilder: (_, _) => const SizedBox(width: 10),
+          itemBuilder: (_, i) => _LiveTile(live: lives[i], lives: lives),
         ),
       );
 }
@@ -617,22 +649,23 @@ Future<void> showCreateSheet(BuildContext context) {
   return showModalBottomSheet<void>(
     context: context,
     backgroundColor: Colors.white,
+    isScrollControlled: true, // son varias filas: en pantallas bajas se desliza
     builder: (c) => SafeArea(
-      child: Column(mainAxisSize: MainAxisSize.min, children: [
+      child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+        const SizedBox(height: 14),
         Text('Crear', style: display(20)),
         const SizedBox(height: 10),
         const Divider(),
-        _CreateRow(icon: Icons.slow_motion_video_rounded, label: 'Short', onTap: () {
-          Navigator.pop(context);
-          publishVideoFlow(context); // directo a la galería
-        }),
-        _CreateRow(icon: Icons.sensors_rounded, label: 'LIVE', onTap: () => go(const CreateScreen(), full: true)),
-        if (seller) _CreateRow(icon: Icons.storefront_rounded, label: 'LIVE de venta', onTap: () => go(const CreateScreen(commerce: true), full: true)),
+        // ponytail: video y short se guardan igual; separarlos necesita un tipo en el servidor.
+        _CreateRow(icon: Icons.video_library_outlined, label: 'Subir un video', onTap: () => go(const UploadScreen(kind: 'video'), full: true)),
+        _CreateRow(icon: Icons.slow_motion_video_rounded, label: 'Subir un short', onTap: () => go(const UploadScreen(), full: true)),
+        _CreateRow(icon: Icons.sensors_rounded, label: 'Hacer un LIVE', onTap: () => go(const CreateScreen(), full: true)),
+        if (seller) _CreateRow(icon: Icons.storefront_rounded, label: 'Hacer un LIVE de venta', onTap: () => go(const CreateScreen(commerce: true), full: true)),
         _CreateRow(icon: Icons.forum_outlined, label: 'Publicación en comunidad', onTap: () => go(const CommunitiesScreen(pickToPost: true))),
         _CreateRow(icon: Icons.group_add_outlined, label: 'Comunidad', onTap: () => go(const CommunityForm())),
         _CreateRow(icon: Icons.sell_outlined, label: seller ? 'Producto' : 'Abrir mi tienda', onTap: () => go(const SellerScreen()), last: true),
         const SizedBox(height: 8),
-      ]),
+      ])),
     ),
   );
 }
@@ -678,37 +711,98 @@ VideoQuality? shortQuality(double seconds, int bytes) {
 }
 
 /// Elegir video de la galería, describirlo, declarar derechos y publicarlo.
-Future<void> publishVideoFlow(BuildContext context) async {
+Future<bool> publishVideoFlow(BuildContext context, {String kind = 'short'}) async {
   final video = await ImagePicker().pickVideo(source: ImageSource.gallery);
-  if (video == null || !context.mounted) return;
-  await publishPickedVideo(context, video);
+  if (video == null || !context.mounted) return false;
+  return publishPickedVideo(context, video, kind: kind);
 }
 
 /// Revisa el video elegido y abre la pantalla de nuevo short (la subida empieza ahí mismo).
-Future<void> publishPickedVideo(BuildContext context, XFile video) async {
+/// Devuelve true si el video quedó publicado o en revisión.
+Future<bool> publishPickedVideo(BuildContext context, XFile video, {String kind = 'short'}) async {
   final messenger = ScaffoldMessenger.of(context);
   final MediaInfo info;
   try {
     info = await VideoCompress.getMediaInfo(video.path);
   } catch (_) {
     messenger.showSnackBar(const SnackBar(content: Text('No pudimos leer ese video. Prueba con otro.')));
-    return;
+    return false;
   }
   final seconds = (info.duration ?? 0) / 1000;
   if (seconds > maxShortSeconds) {
     messenger.showSnackBar(SnackBar(content: Text('Ese video dura ${clock(Duration(seconds: seconds.round()))}. El máximo es ${maxShortSeconds ~/ 60} minutos.')));
-    return;
+    return false;
   }
-  if (!context.mounted) return;
+  if (!context.mounted) return false;
   final message = await Navigator.of(context).push<String>(MaterialPageRoute(
-      fullscreenDialog: true, builder: (_) => NewShortScreen(path: video.path, seconds: seconds, bytes: info.filesize)));
+      fullscreenDialog: true, builder: (_) => NewShortScreen(path: video.path, seconds: seconds, bytes: info.filesize, kind: kind)));
   if (message != null) messenger.showSnackBar(SnackBar(content: Text(message)));
+  return message != null;
+}
+
+/// Primer paso para subir: solo se elige Video o Short y el archivo.
+class UploadScreen extends StatefulWidget {
+  const UploadScreen({super.key, this.kind = 'short'});
+  final String kind;
+  @override
+  State<UploadScreen> createState() => _UploadScreenState();
+}
+
+class _UploadScreenState extends State<UploadScreen> {
+  // ponytail: video y short se guardan igual; separarlos necesita un tipo en el servidor.
+  late String _kind = widget.kind;
+
+  Future<void> _pick() async {
+    if (await publishVideoFlow(context, kind: _kind) && mounted) Navigator.pop(context);
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(
+          leading: IconButton(tooltip: 'Cerrar', icon: const Icon(Icons.close_rounded), onPressed: () => Navigator.pop(context)),
+          title: const Text('Subir'),
+        ),
+        body: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+            child: Column(children: [
+              SegmentedButton<String>(
+                showSelectedIcon: false,
+                segments: const [ButtonSegment(value: 'video', label: Text('Video')), ButtonSegment(value: 'short', label: Text('Short'))],
+                selected: {_kind},
+                onSelectionChanged: (v) => setState(() => _kind = v.first),
+              ),
+              const SizedBox(height: 16),
+              Expanded(
+                child: InkWell(
+                  onTap: _pick,
+                  borderRadius: BorderRadius.circular(18),
+                  child: Ink(
+                    width: double.infinity,
+                    decoration: BoxDecoration(border: Border.all(color: muted.withValues(alpha: 0.45), width: 2), borderRadius: BorderRadius.circular(18)),
+                    child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                      const CircleAvatar(radius: 34, backgroundColor: paper, child: Icon(Icons.arrow_upward_rounded, color: ink, size: 32)),
+                      const SizedBox(height: 14),
+                      Text('Sube tu video', style: display(20)),
+                      const SizedBox(height: 6),
+                      const Text('Hasta 5 minutos', style: TextStyle(color: muted)),
+                      const SizedBox(height: 18),
+                      FilledButton(onPressed: _pick, child: const Text('Elegir video')),
+                    ]),
+                  ),
+                ),
+              ),
+            ]),
+          ),
+        ),
+      );
 }
 
 /// Nuevo short: vista previa, pie de video, quién lo ve y más opciones. El video se prepara y sube
 /// apenas se abre la pantalla, mientras la persona escribe; "Publicar" solo espera lo que falte.
 class NewShortScreen extends StatefulWidget {
-  const NewShortScreen({super.key, required this.path, required this.seconds, this.bytes});
+  const NewShortScreen({super.key, required this.path, required this.seconds, this.bytes, this.kind = 'short'});
+  final String kind; // 'short' o 'video': solo cambia el título
   final String path;
   final double seconds;
   final int? bytes;
@@ -725,6 +819,7 @@ class _NewShortScreenState extends State<NewShortScreen> {
   String _audience = 'PUBLIC';
   String? _category; // en qué fila de Explorar sale
   List<Json> _categories = [];
+  bool _allCategories = false;
   bool _commentsOff = false, _hideLikes = false, _hideShares = false, _rights = false, _publishing = false;
   bool? _muteAudio; // null = aún no respondió la pregunta de la música
   String? _error;
@@ -854,41 +949,80 @@ class _NewShortScreenState extends State<NewShortScreen> {
             _ => 'Short enviado. Lo revisaremos antes de publicarlo y te avisaremos',
           });
     } catch (e) {
-      if (mounted) {
-        setState(() {
-          _publishing = false;
-          _error = errorText(e);
-        });
-      }
+      if (!mounted) return;
+      final music = e is ApiException && e.code == 'CONTENT_MUSIC';
+      setState(() {
+        _publishing = false;
+        _error = music ? null : errorText(e);
+      });
+      if (music) await _musicBlocked(errorText(e));
     }
   }
 
-  Widget _audienceTile(String value, IconData icon, String title, String subtitle) {
+  /// El servidor reconoció una canción con autor: no se publicó.
+  Future<void> _musicBlocked(String message) async {
+    final mute = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        icon: const Icon(Icons.music_off_rounded, color: Color(0xFFC62828)),
+        title: Text('No se publicó tu ${widget.kind}'),
+        content: Text(message.replaceFirst('No se publicó: s', 'S')),
+        actionsOverflowDirection: VerticalDirection.down,
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Elegir otro video')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Publicar sin sonido')),
+        ],
+      ),
+    );
+    if (!mounted || mute == null) return;
+    if (!mute) return Navigator.pop(context);
+    setState(() => _muteAudio = true);
+    await _publish();
+  }
+
+  Widget _who(String value, String title, String sub) {
     final on = _audience == value;
-    return ListTile(
-      contentPadding: EdgeInsets.zero,
-      leading: Icon(icon, color: on ? fucsiaDark : muted),
-      title: Text(title, style: TextStyle(fontWeight: on ? FontWeight.w700 : FontWeight.w500)),
-      subtitle: Text(subtitle, style: const TextStyle(color: muted, fontSize: 13)),
-      trailing: Icon(on ? Icons.radio_button_checked_rounded : Icons.radio_button_off_rounded, color: on ? fucsiaDark : muted),
-      selected: on,
-      onTap: () => setState(() => _audience = value),
+    return Expanded(
+      child: InkWell(
+        onTap: () => setState(() => _audience = value),
+        borderRadius: BorderRadius.circular(12),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 62),
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(border: Border.all(color: on ? ink : line, width: on ? 2 : 1), borderRadius: BorderRadius.circular(12)),
+          child: Semantics(
+            selected: on,
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+              Text(sub, style: const TextStyle(color: muted, fontSize: 12)),
+            ]),
+          ),
+        ),
+      ),
     );
   }
+
+  Widget _label(String text, [String hint = '']) => Padding(
+        padding: const EdgeInsets.only(top: 18, bottom: 8),
+        child: Row(children: [
+          Text(text, style: const TextStyle(fontWeight: FontWeight.w700)),
+          if (hint.isNotEmpty) Text('  $hint', style: const TextStyle(color: muted, fontSize: 12)),
+        ]),
+      );
 
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(
           leading: IconButton(tooltip: 'Cerrar', icon: const Icon(Icons.close_rounded), onPressed: () => Navigator.pop(context)),
-          title: const Text('Nuevo short'),
+          title: Text('Nuevo ${widget.kind}'),
         ),
         body: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
-          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
             ClipRRect(
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(14),
               child: SizedBox(
-                width: 110,
-                height: 196,
+                width: 100,
+                height: 140,
                 child: ColoredBox(
                   color: Colors.black,
                   child: _preview.value.isInitialized
@@ -902,30 +1036,61 @@ class _NewShortScreenState extends State<NewShortScreen> {
             ),
             const SizedBox(width: 14),
             Expanded(
-              child: TextField(
-                controller: _caption,
-                maxLength: 500,
-                maxLines: 7,
-                minLines: 7,
-                textCapitalization: TextCapitalization.sentences,
-                decoration: const InputDecoration(hintText: 'Escribe un pie de video…', border: InputBorder.none, filled: false),
-              ),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                ValueListenableBuilder(
+                  valueListenable: _status,
+                  builder: (_, s, _) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(s.$1, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                    const SizedBox(height: 8),
+                    LinearProgressIndicator(value: s.$2, minHeight: 6, borderRadius: BorderRadius.circular(4), color: fucsia, backgroundColor: line),
+                  ]),
+                ),
+                TextButton(
+                  style: TextButton.styleFrom(padding: EdgeInsets.zero),
+                  onPressed: _publishing ? null : () => Navigator.pop(context),
+                  child: const Text('Cambiar video'),
+                ),
+              ]),
             ),
           ]),
-          const SizedBox(height: 12),
-          ValueListenableBuilder(
-            valueListenable: _status,
-            builder: (_, s, _) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              LinearProgressIndicator(value: s.$2, minHeight: 4, borderRadius: BorderRadius.circular(4), color: fucsia, backgroundColor: line),
-              const SizedBox(height: 6),
-              Text(s.$1, style: const TextStyle(color: muted, fontSize: 13)),
-            ]),
+          _label('Descripción'),
+          TextField(
+            controller: _caption,
+            maxLength: 500,
+            minLines: 3,
+            maxLines: 5,
+            textCapitalization: TextCapitalization.sentences,
+            decoration: InputDecoration(hintText: '¿De qué trata tu ${widget.kind}?'),
           ),
+          if (_categories.isNotEmpty) ...[
+            _label('Categoría', 'obligatoria'),
+            Wrap(spacing: 8, runSpacing: 4, children: [
+              for (final c in _allCategories ? _categories : _categories.take(4))
+                ChoiceChip(
+                  label: Text('${c['name']}'),
+                  selected: _category == c['id'],
+                  onSelected: (_) => setState(() => _category = c['id'] as String),
+                ),
+              if (!_allCategories && _categories.length > 4) ActionChip(label: const Text('Ver más'), onPressed: () => setState(() => _allCategories = true)),
+            ]),
+          ],
+          _label('¿Quién lo ve?'),
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            _who('PUBLIC', 'Todos', 'Cualquiera'),
+            const SizedBox(width: 8),
+            _who('FOLLOWERS', 'Seguidores', 'Te siguen'),
+          ]),
+          const SizedBox(height: 8),
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            _who('CLOSE_FRIENDS', 'Súper amigos', 'Tu lista'),
+            const SizedBox(width: 8),
+            _who('PRIVATE', 'Solo yo', 'Entregar publicidad'),
+          ]),
+          const SizedBox(height: 8),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
-            secondary: const Icon(Icons.volume_off_rounded),
-            title: const Text('Quitar el sonido'),
-            subtitle: const Text('Si suena música de otros artistas. Se quita todo el audio, también tu voz', style: TextStyle(color: muted, fontSize: 13)),
+            title: const Text('Quitar el sonido', style: TextStyle(fontWeight: FontWeight.w700)),
+            subtitle: const Text('Actívalo si suena música de otra persona. Se quita todo el audio, también tu voz', style: TextStyle(color: muted, fontSize: 13)),
             value: _muteAudio ?? false,
             onChanged: (v) => setState(() => _muteAudio = v),
           ),
@@ -950,23 +1115,6 @@ class _NewShortScreenState extends State<NewShortScreen> {
                   ),
               ]),
           ],
-          if (_categories.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            DropdownButtonFormField<String?>(
-              initialValue: _category,
-              isExpanded: true,
-              menuMaxHeight: 360,
-              decoration: const InputDecoration(labelText: 'Categoría', helperText: 'Para que te encuentren en Explorar'),
-              items: [const DropdownMenuItem(value: null, child: Text('Sin categoría')), for (final c in _categories) DropdownMenuItem(value: c['id'] as String, child: Text('${c['name']}'))],
-              onChanged: (v) => setState(() => _category = v),
-            ),
-          ],
-          const Divider(height: 32),
-          Text('¿Quién puede verlo?', style: display(17)),
-          _audienceTile('PUBLIC', Icons.public_rounded, 'Público', 'Cualquier persona en Ventigo'),
-          _audienceTile('FOLLOWERS', Icons.people_alt_rounded, 'Seguidores', 'Solo quienes te siguen'),
-          _audienceTile('CLOSE_FRIENDS', Icons.star_rounded, 'Súper amigos', 'Solo tu lista de mejores amigos'),
-          _audienceTile('PRIVATE', Icons.lock_outline_rounded, 'Solo yo', 'Para entregar un short de publicidad antes de publicarlo'),
           const Divider(height: 24),
           ExpansionTile(
             tilePadding: EdgeInsets.zero,
@@ -995,14 +1143,6 @@ class _NewShortScreenState extends State<NewShortScreen> {
             ],
           ),
           const Divider(height: 24),
-          // El backend exige esta declaración (rightsConfirmed); se marca de forma consciente, nunca por defecto.
-          CheckboxListTile(
-            value: _rights,
-            onChanged: (v) => setState(() => _rights = v ?? false),
-            contentPadding: EdgeInsets.zero,
-            controlAffinity: ListTileControlAffinity.leading,
-            title: const Text('El video, la música y las imágenes son míos o tengo permiso para usarlos, y cumple los términos y las normas de comunidad'),
-          ),
           const Text('Usa solo música tuya o libre de derechos: canciones de artistas, aunque suenen de fondo, no. '
               'Subir contenido ajeno puede retirar el video, dejarte sin LIVE 90 días y suspender tu cuenta.',
               style: TextStyle(color: muted, fontSize: 12)),
@@ -1014,17 +1154,27 @@ class _NewShortScreenState extends State<NewShortScreen> {
         ]),
         bottomNavigationBar: SafeArea(
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-            child: FilledButton(
-              style: FilledButton.styleFrom(backgroundColor: fucsia, foregroundColor: ink),
-              onPressed: !_rights || _publishing ? null : _publish,
-              child: _publishing
-                  ? ValueListenableBuilder(
-                      valueListenable: _status,
-                      builder: (_, s, _) => Text(s.$2 == 1 ? 'Publicando…' : s.$1),
-                    )
-                  : const Text('Publicar'),
-            ),
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              // El backend exige esta declaración (rightsConfirmed); se marca de forma consciente, nunca por defecto.
+              CheckboxListTile(
+                value: _rights,
+                onChanged: (v) => setState(() => _rights = v ?? false),
+                contentPadding: EdgeInsets.zero,
+                controlAffinity: ListTileControlAffinity.leading,
+                title: const Text('El video y su música son míos o tengo permiso, y cumple las normas', style: TextStyle(fontSize: 13)),
+              ),
+              FilledButton(
+                style: FilledButton.styleFrom(backgroundColor: fucsia, foregroundColor: ink, minimumSize: const Size.fromHeight(50)),
+                onPressed: !_rights || _publishing || (_categories.isNotEmpty && _category == null) ? null : _publish,
+                child: _publishing
+                    ? ValueListenableBuilder(
+                        valueListenable: _status,
+                        builder: (_, s, _) => Text(s.$2 == 1 ? 'Publicando…' : s.$1),
+                      )
+                    : const Text('Publicar'),
+              ),
+            ]),
           ),
         ),
       );
@@ -1116,6 +1266,19 @@ class _VideoFeedState extends State<VideoFeed> {
   late int _current = widget.initialIndex;
 
   @override
+  void initState() {
+    super.initState();
+    _preloadNext();
+  }
+
+  // El siguiente se baja antes de que deslicen.
+  void _preloadNext() {
+    final next = widget.videos.elementAtOrNull(_current + 1);
+    final url = next?['playbackUrl'] as String?;
+    if (url != null && ((next!['durationSeconds'] as int?) ?? 0) <= _preloadSeconds) videoFile(videoSrc(url), download: true).ignore();
+  }
+
+  @override
   void dispose() {
     _pages.dispose();
     super.dispose();
@@ -1126,10 +1289,32 @@ class _VideoFeedState extends State<VideoFeed> {
         controller: _pages,
         scrollDirection: Axis.vertical,
         itemCount: widget.videos.length,
-        onPageChanged: (i) => setState(() => _current = i),
+        onPageChanged: (i) {
+          setState(() => _current = i);
+          _preloadNext();
+        },
         itemBuilder: (_, i) => VideoPage(key: ValueKey(widget.videos[i]['id']), video: widget.videos[i], active: i == _current),
       );
 }
+
+/// El video a 720p: tope de 1280 por lado, así vale en vertical y horizontal. Lo que no es de Cloudinary queda igual.
+String videoSrc(String url) => url.replaceFirstMapped(RegExp(r'(/video/upload/q_auto(,vc_auto)?)/'), (m) => '${m[1]},w_1280,h_1280,c_limit/');
+
+/// Videos guardados en el celular para no volver a bajarlos: los últimos 50, hasta 7 días.
+final _videos = CacheManager(Config('videos', stalePeriod: const Duration(days: 7), maxNrOfCacheObjects: 50));
+
+/// El archivo guardado de [url], o null. Con [download] lo baja si falta. Sin almacenamiento, se ve en directo.
+@visibleForTesting
+Future<File?> Function(String url, {required bool download}) videoFile = (url, {required download}) async {
+  try {
+    return download ? await _videos.getSingleFile(url) : (await _videos.getFileFromCache(url))?.file;
+  } catch (_) {
+    return null;
+  }
+};
+
+/// Los más largos no se bajan por adelantado: gastarían datos en algo que quizá no se vea.
+const _preloadSeconds = 90;
 
 /// Un short: el video en una tarjeta y debajo autor, descripción y acciones en fila.
 /// Con [actions] en false (revisión de moderación) es solo el video con el autor encima.
@@ -1148,11 +1333,28 @@ class _VideoPageState extends State<VideoPage> {
   late int _comments = (widget.video['commentCount'] as int?) ?? 0;
   late int? _shares = widget.video['shareCount'] as int?; // null = el autor lo ocultó
   bool _viewSent = false;
+  bool _visible = true, _resume = false;
 
   @override
   void initState() {
     super.initState();
     if (widget.active) _start();
+  }
+
+  // Flutter apaga TickerMode cuando otra pantalla tapa esta (perfil, tienda): sin esto el audio sigue.
+  // Las hojas (comentarios, separar) no la tapan y el video continúa.
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final visible = TickerMode.valuesOf(context).enabled;
+    if (visible == _visible) return;
+    _visible = visible;
+    if (!visible) {
+      _resume = _c?.value.isPlaying ?? false; // si la persona lo pausó, sigue en pausa al volver
+      _c?.pause();
+    } else if (_resume) {
+      _c?.play();
+    }
   }
 
   @override
@@ -1168,10 +1370,16 @@ class _VideoPageState extends State<VideoPage> {
     super.dispose();
   }
 
+  int _turn = 0; // cada arranque o parada deja sin efecto el anterior que aún esperaba
+
   Future<void> _start() async {
     final url = widget.video['playbackUrl'] as String?;
     if (url == null) return;
-    final c = _c = VideoPlayerController.networkUrl(Uri.parse(url));
+    final turn = ++_turn;
+    final src = videoSrc(url);
+    final file = await videoFile(src, download: false);
+    if (!mounted || turn != _turn) return;
+    final c = _c = file != null ? VideoPlayerController.file(file) : VideoPlayerController.networkUrl(Uri.parse(src));
     try {
       await c.initialize();
     } catch (_) {
@@ -1179,7 +1387,11 @@ class _VideoPageState extends State<VideoPage> {
     }
     if (!mounted || _c != c) return c.dispose();
     await c.setLooping(true);
-    await c.play();
+    if (_visible) {
+      await c.play();
+    } else {
+      _resume = true;
+    }
     setState(() {});
     // Vista tras 2 s reproduciendo (no al pasar de largo). El backend la cuenta una vez por día.
     Future.delayed(const Duration(seconds: 2), () {
@@ -1191,6 +1403,7 @@ class _VideoPageState extends State<VideoPage> {
   }
 
   void _stop() {
+    _turn++;
     _c?.dispose();
     _c = null;
   }
@@ -1219,7 +1432,10 @@ class _VideoPageState extends State<VideoPage> {
     final n = await showModalBottomSheet<int>(
       context: context,
       isScrollControlled: true,
-      builder: (_) => CommentsSheet(videoId: widget.video['id'] as String, ownerId: (widget.video['owner'] as Json)['id'] as String),
+      builder: (_) => CommentsSheet(
+          videoId: widget.video['id'] as String,
+          ownerId: (widget.video['owner'] as Json)['id'] as String,
+          sells: ((widget.video['products'] as List?) ?? const []).isNotEmpty),
     );
     if (n != null && mounted) setState(() => _comments = n);
   }
@@ -1342,6 +1558,14 @@ class _VideoPageState extends State<VideoPage> {
             const SizedBox(height: 8),
             Text(caption!, maxLines: 3, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, height: 1.35)),
           ],
+          if (v['featured'] case final Json top when v['commentsOff'] != true)
+            InkWell(
+              onTap: _openComments,
+              child: Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text('Opinión destacada: «${top['body']}»', maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13, color: muted)),
+              ),
+            ),
           if (products.isNotEmpty) ...[
             const SizedBox(height: 10),
             SizedBox(
@@ -1358,8 +1582,24 @@ class _VideoPageState extends State<VideoPage> {
           Wrap(spacing: 8, children: [
             pill(_liked ? Icons.favorite_rounded : Icons.favorite_border_rounded, _likes == null ? '' : compact(_likes), () => withAccount(context, 'para dar me gusta', _toggleLike),
                 color: _liked ? fucsiaDark : ink, tooltip: '${_liked ? 'Quitar me gusta' : 'Me gusta'}${_likes == null ? '' : ', $_likes'}'),
-            if (v['commentsOff'] != true) pill(Icons.mode_comment_outlined, compact(_comments), _openComments, tooltip: 'Comentarios, $_comments'),
+            if (v['commentsOff'] != true) pill(Icons.mode_comment_outlined, compact(_comments), _openComments, tooltip: 'Opiniones, $_comments'),
             pill(Icons.share_outlined, _shares == null ? '' : compact(_shares), _share, tooltip: 'Compartir${_shares == null ? '' : ', $_shares veces'}'),
+            MarkButtons(
+              key: ValueKey(v['id']),
+              target: 'video',
+              id: v['id'] as String,
+              kinds: const ['dislike', 'save'],
+              liked: _liked,
+              // «No me gusta» quita mi me gusta.
+              onChanged: (m) {
+                if (_liked && m['liked'] == false) {
+                  setState(() {
+                    _liked = false;
+                    if (_likes != null) _likes = _likes! - 1;
+                  });
+                }
+              },
+            ),
             pill(Icons.more_horiz_rounded, '', _more, tooltip: 'Más opciones'),
           ]),
         ]),
@@ -1414,8 +1654,10 @@ class _ShortProduct extends StatelessWidget {
 
 /// Comentarios de un video. Devuelve el total al cerrar para actualizar el contador.
 class CommentsSheet extends StatefulWidget {
-  const CommentsSheet({super.key, required this.videoId, required this.ownerId});
+  const CommentsSheet({super.key, required this.videoId, required this.ownerId, this.focus, this.sells = false});
   final String videoId, ownerId;
+  final bool sells; // el video tiene productos: se puede decir de qué trata la opinión
+  final String? focus; // comentario señalado: su hilo sale primero, abierto y marcado
   @override
   State<CommentsSheet> createState() => _CommentsSheetState();
 }
@@ -1424,31 +1666,143 @@ class _CommentsSheetState extends State<CommentsSheet> with Busy {
   final _text = TextEditingController();
   List<Json> _items = [];
   int? _count;
+  Json? _to; // comentario que se está respondiendo; null: comentario general
+  String _view = 'sort=top';
+  String? _topic;
+  static const _views = {'sort=top': 'Más apoyadas', 'sort=recent': 'Recientes', 'sort=top&buyers=1': 'Compraron'};
+  static const _topics = {'PRODUCT': 'Producto', 'SERVICE': 'Atención', 'SHIPPING': 'Envío'};
+  final _open = <Object?>{}; // hilos con todas las respuestas a la vista
+
+  List<Json> _replies(Json c) => ((c['replies'] as List?) ?? const []).cast<Json>();
+  int get _total => _items.fold(0, (n, c) => n + 1 + _replies(c).length);
+
+  StreamSubscription<String>? _pushed;
+  AppLifecycleListener? _resumed; // con la app en segundo plano el aviso no llega aquí
+
+  Future<List<Json>> _fetch([String? view]) async =>
+      (((await api.request('GET', '/videos/${widget.videoId}/comments?${view ?? _view}${widget.focus == null ? '' : '&focus=${widget.focus}'}')) as Json)['items'] as List).cast<Json>();
+
+  // El total no cambia al filtrar: «Compraron» es solo una vista.
+  Future<void> _show(String view) => run(() async {
+        final items = await _fetch(view);
+        _items = items;
+        _view = view;
+      });
+
+  Future<void> _like(Json c) => run(() async {
+        final r = await api.request(c['likedByMe'] == true ? 'DELETE' : 'POST', '/videos/comments/${c['id']}/like') as Json;
+        c['likedByMe'] = r['liked'];
+        c['likeCount'] = r['likeCount'];
+      });
+
+  Future<void> _refresh() async {
+    try {
+      final items = await _fetch();
+      if (!mounted) return;
+      setState(() {
+        _items = items;
+        if (!_view.contains('buyers')) _count = _total;
+      });
+    } catch (_) {} // sin red quedan los que ya estaban
+  }
 
   @override
   void initState() {
     super.initState();
-    run(() async => _items = (((await api.request('GET', '/videos/${widget.videoId}/comments')) as Json)['items'] as List).cast<Json>());
+    run(() async {
+      _items = await _fetch();
+      if (widget.focus != null && _items.isNotEmpty) _open.add(_items.first['id']);
+    });
+    _pushed = commentEvents.stream.where((id) => id == widget.videoId).listen((_) => _refresh());
+    _resumed = AppLifecycleListener(onResume: _refresh);
+  }
+
+  @override
+  void dispose() {
+    _pushed?.cancel();
+    _resumed?.dispose();
+    _text.dispose();
+    super.dispose();
   }
 
   Future<void> _send() => run(() async {
         final body = _text.text.trim();
         if (body.isEmpty) return;
-        final c = await api.request('POST', '/videos/${widget.videoId}/comments', body: {'body': body}) as Json;
+        final c = await api.request('POST', '/videos/${widget.videoId}/comments',
+            body: {'body': body, if (_to != null) 'replyToId': _to!['id'] else if (_topic != null) 'topic': _topic}) as Json;
         _text.clear();
-        _items.insert(0, c);
-        _count = (_count ?? _items.length);
+        _to = null;
+        _topic = null;
+        if (c['parentId'] case final String parent) {
+          final root = _items.firstWhere((x) => x['id'] == parent);
+          root['replies'] = [..._replies(root), c];
+          _open.add(parent);
+        } else {
+          _items.insert(0, c);
+        }
+        _count = _view.contains('buyers') ? (_count ?? 0) + 1 : _total;
       });
 
   Future<void> _remove(Json c) => run(() async {
         await api.request('DELETE', '/videos/comments/${c['id']}');
         _items.remove(c);
-        _count = _items.length;
+        for (final root in _items) {
+          root['replies'] = _replies(root).where((r) => r['id'] != c['id']).toList();
+        }
+        if (_to?['id'] == c['id']) _to = null;
+        if (!_view.contains('buyers')) _count = _total;
       });
+
+  Widget _badge(String label) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+        decoration: BoxDecoration(borderRadius: BorderRadius.circular(6), border: Border.all(color: fucsiaDark, width: 1.5)),
+        child: Text(label, style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: fucsiaDark)),
+      );
+
+  Widget _comment(Json c, {bool reply = false}) {
+    final me = api.user.value?['id'];
+    final user = c['user'] as Json;
+    return ListTile(
+      tileColor: c['id'] == widget.focus ? line : null,
+      contentPadding: EdgeInsets.only(left: reply ? 56 : 16, right: 8),
+      leading: Avatar(user: user, size: reply ? 28 : 36),
+      title: Wrap(spacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        Text('@${user['username']}', style: const TextStyle(fontSize: 13, color: muted)),
+        if (c['seller'] == true) _badge('VENDEDORA'),
+        if (c['bought'] == true) _badge('COMPRÓ'),
+        if (_topics[c['topic']] case final String topic) Text('· $topic', style: const TextStyle(fontSize: 12, color: muted)),
+      ]),
+      subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('${c['replyTo'] != null ? '@${c['replyTo']} ' : ''}${c['body']}', style: const TextStyle(color: ink, fontSize: 15)),
+        Row(mainAxisSize: MainAxisSize.min, children: [
+          Semantics(
+            button: true,
+            selected: c['likedByMe'] == true,
+            label: 'Me gusta, ${c['likeCount'] ?? 0}',
+            excludeSemantics: true,
+            child: TextButton.icon(
+              style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: const Size(48, 32), alignment: Alignment.centerLeft, foregroundColor: c['likedByMe'] == true ? fucsiaDark : muted),
+              onPressed: loading ? null : () => withAccount(context, 'para dar me gusta', () => _like(c)),
+              icon: Icon(c['likedByMe'] == true ? Icons.favorite_rounded : Icons.favorite_border_rounded, size: 16),
+              label: Text('${c['likeCount'] ?? 0}'),
+            ),
+          ),
+          if (me != null)
+            TextButton(
+              style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 12), minimumSize: const Size(64, 32)),
+              onPressed: () => setState(() => _to = c),
+              child: const Text('Responder'),
+            ),
+        ]),
+      ]),
+      trailing: user['id'] == me || widget.ownerId == me
+          ? IconButton(tooltip: 'Borrar comentario', icon: const Icon(Icons.delete_outline), onPressed: loading ? null : () => _remove(c))
+          : null,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
-    final me = api.user.value?['id'];
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
@@ -1459,29 +1813,54 @@ class _CommentsSheetState extends State<CommentsSheet> with Busy {
         child: SizedBox(
           height: MediaQuery.sizeOf(context).height * 0.7,
           child: Column(children: [
-            Text('Comentarios', style: display(20)),
+            Text('Opiniones', style: display(20)),
+            Wrap(spacing: 8, children: [
+              for (final MapEntry(:key, :value) in _views.entries)
+                ChoiceChip(label: Text(value), selected: _view == key, showCheckmark: false, onSelected: (_) => _show(key)),
+            ]),
             errorLine(context),
             Expanded(
               child: _items.isEmpty && !loading
-                  ? const Center(child: Text('Sé la primera persona en comentar', style: TextStyle(color: muted)))
+                  ? Center(child: Text(_view.contains('buyers') ? 'Todavía no opina nadie que haya comprado' : 'Sé la primera persona en opinar', style: const TextStyle(color: muted)))
                   : ListView(children: [
-                      for (final c in _items)
-                        ListTile(
-                          leading: Avatar(user: c['user'] as Json, size: 36),
-                          title: Text('@${(c['user'] as Json)['username']}', style: const TextStyle(fontSize: 13, color: muted)),
-                          subtitle: Text('${c['body']}', style: const TextStyle(color: ink, fontSize: 15)),
-                          trailing: (c['user'] as Json)['id'] == me || widget.ownerId == me
-                              ? IconButton(tooltip: 'Borrar comentario', icon: const Icon(Icons.delete_outline), onPressed: loading ? null : () => _remove(c))
-                              : null,
-                        ),
+                      for (final c in _items) ...[
+                        _comment(c),
+                        for (final r in _open.contains(c['id']) ? _replies(c) : _replies(c).take(1)) _comment(r, reply: true),
+                        if (!_open.contains(c['id']) && _replies(c).length > 1)
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: Padding(
+                              padding: const EdgeInsets.only(left: 56),
+                              child: TextButton(onPressed: () => setState(() => _open.add(c['id'])), child: Text('Ver ${_replies(c).length - 1} respuestas más')),
+                            ),
+                          ),
+                      ],
                     ]),
             ),
+            if (_to != null)
+              Padding(
+                padding: const EdgeInsets.only(left: 16, right: 8),
+                child: Row(children: [
+                  Expanded(child: Text('Respondiendo a @${(_to!['user'] as Json)['username']}', style: const TextStyle(color: muted, fontSize: 13))),
+                  IconButton(tooltip: 'Cancelar respuesta', onPressed: () => setState(() => _to = null), icon: const Icon(Icons.close, size: 18)),
+                ]),
+              ),
+            if (api.user.value != null && _to == null && widget.sells)
+              Wrap(spacing: 8, children: [
+                for (final MapEntry(:key, :value) in _topics.entries)
+                  ChoiceChip(label: Text(value), selected: _topic == key, showCheckmark: false, onSelected: (on) => setState(() => _topic = on ? key : null)),
+              ]),
+            if (api.user.value != null)
+              const Padding(
+                padding: EdgeInsets.fromLTRB(16, 6, 16, 0),
+                child: Text('Aquí tu opinión no se censura. Eso sí: sin insultos, sin amenazas y sin odio.', style: TextStyle(fontSize: 12, color: muted)),
+              ),
             if (api.user.value != null)
               SafeArea(
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
                   child: Row(children: [
-                    Expanded(child: TextField(controller: _text, maxLength: 500, decoration: const InputDecoration(hintText: 'Escribe un comentario', counterText: '', isDense: true))),
+                    Expanded(child: TextField(controller: _text, maxLength: 500, decoration: InputDecoration(hintText: _to == null ? 'Escribe tu opinión' : 'Escribe tu respuesta', counterText: '', isDense: true))),
                     IconButton(tooltip: 'Enviar', onPressed: loading ? null : _send, icon: const Icon(Icons.send)),
                   ]),
                 ),
@@ -1503,8 +1882,9 @@ void openVideos(BuildContext context, List<Json> videos, int index) => Navigator
 
 /// Un short abierto desde su enlace (`tapza://open/v/<id>`).
 class ShortScreen extends StatefulWidget {
-  const ShortScreen({super.key, required this.id});
+  const ShortScreen({super.key, required this.id, this.commentId});
   final String id;
+  final String? commentId; // desde un aviso: se abren los comentarios en ese
   @override
   State<ShortScreen> createState() => _ShortScreenState();
 }
@@ -1515,7 +1895,15 @@ class _ShortScreenState extends State<ShortScreen> with Busy {
   @override
   void initState() {
     super.initState();
-    run(() async => _video = await api.request('GET', '/videos/${Uri.encodeComponent(widget.id)}') as Json);
+    run(() async => _video = await api.request('GET', '/videos/${Uri.encodeComponent(widget.id)}') as Json).then((_) {
+      final v = _video, comment = widget.commentId;
+      if (v == null || comment == null || !mounted) return;
+      showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        builder: (_) => CommentsSheet(videoId: widget.id, ownerId: (v['owner'] as Json)['id'] as String, focus: comment, sells: ((v['products'] as List?) ?? const []).isNotEmpty),
+      );
+    });
   }
 
   @override
@@ -1869,7 +2257,7 @@ class _ExploreScreenState extends State<ExploreScreen> {
                       ? const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator()))
                       : _done && _videos.isEmpty && _users.isEmpty && _rows.isEmpty
                           ? Padding(padding: const EdgeInsets.all(32), child: Text(_searching ? 'Sin resultados' : 'Aún no hay tendencias', textAlign: TextAlign.center))
-                          : const SizedBox(height: 24),
+                          : SizedBox(height: 24 + MediaQuery.paddingOf(context).bottom),
             ),
           ]),
         ),
@@ -1984,18 +2372,32 @@ class _ProfileScreenState extends State<ProfileScreen> with Busy {
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
                     child: Row(children: [
                       Expanded(child: _followRow(p)),
-                      if ((p['store'] as Json?)?['whatsappNumber'] != null) ...[
+                      if (p['store'] != null && p['isFriend'] != true) ...[
                         const SizedBox(width: 8),
                         Expanded(
                           child: OutlinedButton.icon(
                             style: _compactButton,
-                            onPressed: () => openWhatsApp(context, (p['store'] as Json)['whatsappNumber'] as String, 'Hola, te vi en Ventigo 👋'),
-                            icon: const Icon(Icons.call_outlined, size: 20),
-                            label: const Text('WhatsApp'),
+                            onPressed: () => openChat(context, p['id'] as String, draft: 'Hola, te vi en Ventigo 👋'),
+                            icon: const Icon(Icons.chat_bubble_outline_rounded, size: 20),
+                            label: const Text('Mensaje'),
                           ),
                         ),
                       ],
                     ]),
+                  ),
+                if (p['store'] != null)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                    child: Card(
+                      margin: EdgeInsets.zero,
+                      child: ListTile(
+                        leading: const Icon(Icons.storefront_outlined),
+                        title: Text('${(p['store'] as Json)['name']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700)),
+                        subtitle: const Text('Ver tienda'),
+                        trailing: const Icon(Icons.chevron_right_rounded),
+                        onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => StoreScreen(slug: '${(p['store'] as Json)['slug']}'))),
+                      ),
+                    ),
                   ),
                 if (p['store'] != null)
                   ProfileTabs(
@@ -2039,7 +2441,6 @@ class _ProfileScreenState extends State<ProfileScreen> with Busy {
       : submit(p['followsMe'] == true ? 'Seguir también' : 'Seguir', _follow);
 }
 
-/// Cabecera de perfil: foto a la izquierda, cifras a la derecha, nombre y biografía debajo.
 /// Seguidores y seguidos de un perfil, en dos pestañas, con buscador y Seguir/Siguiendo.
 /// En mi propio perfil, además, puedo quitar seguidores.
 class FollowListScreen extends StatelessWidget {
@@ -2209,6 +2610,7 @@ class _FollowListState extends State<_FollowList> with Busy, AutomaticKeepAliveC
   }
 }
 
+/// Cabecera de perfil: foto al centro, nombre, biografía, enlace y las cifras en una barra.
 class ProfileHeader extends StatelessWidget {
   const ProfileHeader({super.key, required this.profile, this.onAvatarTap, this.onListClosed});
   final Json profile;
@@ -2231,74 +2633,63 @@ class ProfileHeader extends StatelessWidget {
             child: InkWell(
               borderRadius: BorderRadius.circular(10),
               onTap: onTap,
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Column(children: [
-                  Text(compact((n as num?) ?? 0), style: display(16)),
-                  Text(label, style: const TextStyle(fontSize: 12, color: muted)),
-                ]),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Column(children: [
+                    Text(compact((n as num?) ?? 0), style: display(18)),
+                    Text(label, style: const TextStyle(fontSize: 12, color: muted)),
+                  ]),
+                ),
               ),
             ),
           ),
         );
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [
-          Semantics(
-            button: onAvatarTap != null,
-            label: onAvatarTap != null ? 'Cambiar foto de perfil' : null,
-            child: GestureDetector(
-              onTap: onAvatarTap,
-              child: Stack(clipBehavior: Clip.none, children: [
-                Container(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      child: Column(children: [
+        Semantics(
+          button: onAvatarTap != null,
+          label: onAvatarTap != null ? 'Cambiar foto de perfil' : null,
+          child: GestureDetector(
+            onTap: onAvatarTap,
+            child: Stack(clipBehavior: Clip.none, children: [
+              Container(
+                padding: const EdgeInsets.all(3),
+                decoration: const BoxDecoration(shape: BoxShape.circle, gradient: LinearGradient(colors: [fucsia, Color(0xFFE11D48), Color(0xFF7C3AED)])),
+                child: Container(
                   padding: const EdgeInsets.all(3),
-                  decoration: const BoxDecoration(shape: BoxShape.circle, gradient: LinearGradient(colors: [fucsia, Color(0xFFE11D48), Color(0xFF7C3AED)])),
+                  decoration: const BoxDecoration(shape: BoxShape.circle, color: paper),
+                  child: Avatar(user: p, size: 96),
+                ),
+              ),
+              if (onAvatarTap != null)
+                Positioned(
+                  right: 0,
+                  bottom: 0,
                   child: Container(
+                    decoration: BoxDecoration(color: ink, shape: BoxShape.circle, border: Border.all(color: paper, width: 2)),
                     padding: const EdgeInsets.all(2),
-                    decoration: const BoxDecoration(shape: BoxShape.circle, color: paper),
-                    child: Avatar(user: p, size: 68),
+                    child: const Icon(Icons.add_rounded, color: Colors.white, size: 20),
                   ),
                 ),
-                if (onAvatarTap != null)
-                  Positioned(
-                    right: 0,
-                    bottom: 0,
-                    child: Container(
-                      decoration: BoxDecoration(color: ink, shape: BoxShape.circle, border: Border.all(color: paper, width: 2)),
-                      padding: const EdgeInsets.all(2),
-                      child: const Icon(Icons.add_rounded, color: Colors.white, size: 20),
-                    ),
-                  ),
-              ]),
-            ),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Padding(
-                padding: const EdgeInsets.only(left: 6),
-                child: Row(children: [
-                  Flexible(child: Text('${p['displayName'] ?? p['username']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: display(16))),
-                  if ((p['challengesDone'] as int? ?? 0) > 0) Padding(padding: const EdgeInsets.only(left: 8), child: levelBadge(p['level'])),
-                ]),
-              ),
-              const SizedBox(height: 8),
-              Row(children: [
-                stat(p['videos'], 'shorts'),
-                stat(p['followers'], 'seguidores', onTap: () => openList('followers')),
-                stat(p['following'], 'seguidos', onTap: () => openList('following')),
-              ]),
             ]),
           ),
+        ),
+        const SizedBox(height: 10),
+        Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+          Flexible(child: Text('${p['displayName'] ?? p['username']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: display(20))),
+          if ((p['challengesDone'] as int? ?? 0) > 0) Padding(padding: const EdgeInsets.only(left: 8), child: levelBadge(p['level'])),
         ]),
-        if ((p['bio'] as String?)?.isNotEmpty ?? false) Padding(padding: const EdgeInsets.only(top: 12), child: Text(p['bio'] as String, style: const TextStyle(fontSize: 14, height: 1.35))),
+        if ((p['bio'] as String?)?.isNotEmpty ?? false)
+          Padding(padding: const EdgeInsets.only(top: 6), child: Text(p['bio'] as String, textAlign: TextAlign.center, style: const TextStyle(fontSize: 14, height: 1.35))),
         if ((p['website'] as String?)?.isNotEmpty ?? false)
           InkWell(
             onTap: () => launchUrl(Uri.parse(RegExp(r'^https?://').hasMatch(p['website'] as String) ? p['website'] as String : 'https://${p['website']}'), mode: LaunchMode.externalApplication),
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 8),
-              child: Row(children: [
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
                 const Icon(Icons.link_rounded, size: 18, color: fucsiaDark),
                 const SizedBox(width: 4),
                 Flexible(
@@ -2308,11 +2699,19 @@ class ProfileHeader extends StatelessWidget {
               ]),
             ),
           ),
+        const SizedBox(height: 10),
+        DecoratedBox(
+          decoration: const BoxDecoration(border: Border.symmetric(horizontal: BorderSide(color: line))),
+          child: Row(children: [
+            stat(p['videos'], 'shorts'),
+            stat(p['followers'], 'seguidores', onTap: () => openList('followers')),
+            stat(p['following'], 'seguidos', onTap: () => openList('following')),
+          ]),
+        ),
       ]),
     );
   }
 }
-
 
 /// Mi perfil: editar, avatar, publicar, estado de mis videos, notificaciones y bloqueos.
 class MyProfileScreen extends StatefulWidget {
@@ -2422,6 +2821,8 @@ class _MyProfileScreenState extends State<MyProfileScreen> with Busy {
 
   void _share() => showShareProfile(context, {...widget.user, ...?_profile});
 
+  void _open(Widget screen) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => screen));
+
   Future<void> _videoOptions(Json v) => showModalBottomSheet<void>(
         context: context,
         builder: (c) => SafeArea(
@@ -2465,6 +2866,14 @@ class _MyProfileScreenState extends State<MyProfileScreen> with Busy {
           if (_status != null) ...[const LinearProgressIndicator(), Padding(padding: const EdgeInsets.all(8), child: Text(_status!, textAlign: TextAlign.center))],
           Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: errorLine(context)),
           Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+            child: Row(children: [
+              _grey('Editar perfil', loading ? null : _edit),
+              const SizedBox(width: 8),
+              _grey('Compartir perfil', _share),
+            ]),
+          ),
+          Padding(
             padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
             child: Material(
               color: Colors.white,
@@ -2498,16 +2907,18 @@ class _MyProfileScreenState extends State<MyProfileScreen> with Busy {
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
             child: Row(children: [
-              _grey('Editar perfil', loading ? null : _edit),
+              _grey('Mis pedidos', () => _open(const BagScreen(orders: true))),
               const SizedBox(width: 8),
-              _grey('Compartir perfil', _share),
+              _grey('Ganancias', () => _open(const EarningsScreen())),
+              const SizedBox(width: 8),
+              _grey('Publicidad', () => _open(const CreatorAdsScreen())),
             ]),
           ),
           ProfileTabs(
             selected: _tab,
             onSelect: (i) => setState(() => _tab = i),
             tabs: [
-              (Icons.grid_on_rounded, 'Shorts', 0),
+              (Icons.grid_on_rounded, 'Publicados', 0),
               (Icons.hourglass_top_rounded, 'En revisión', review.length),
               if (store != null) (Icons.storefront_outlined, 'Tienda', 0),
             ],
@@ -2569,7 +2980,7 @@ Widget _thumb(Json v, double width) {
   final url = v['thumbnailUrl'] as String?;
   // Mientras llega la portada (la de un short recién subido tarda unos segundos): recuadro gris que carga.
   const loading = ColoredBox(color: line, child: Center(child: SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2, color: muted))));
-  return url == null ? fallback : netImage(url, decodeWidth: width, fit: BoxFit.cover, fallback: fallback, loading: loading);
+  return url == null ? fallback : AmbientImage(url, decodeWidth: width, fallback: fallback, loading: loading);
 }
 
 /// Configuración y actividad: todo lo de la cuenta en una lista con secciones y buscador.
@@ -2602,6 +3013,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
         }),
       ]),
       ('Cómo usas Ventigo', [
+        (Icons.bookmark_border_rounded, 'Guardados', 'Videos y productos que marcaste', () => push(const SavedScreen())),
+        (Icons.event_outlined, 'LIVE programados', 'Los tuyos y los de quienes sigues', () => push(const UpcomingLivesScreen())),
         (Icons.stars_rounded, 'Amigos y súper amigos', 'Quienes se siguen mutuamente contigo', () => push(const FriendsScreen())),
         (Icons.block_rounded, 'Bloqueados y silenciados', null, () => push(const BlocksScreen())),
       ]),
@@ -2662,6 +3075,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
           },
         ),
         ListTile(
+          leading: const Icon(Icons.phonelink_erase_rounded, color: danger),
+          title: const Text('Cerrar sesión en todos los dispositivos', style: TextStyle(color: danger, fontSize: 16)),
+          onTap: () => _logoutEverywhere(context),
+        ),
+        ListTile(
           leading: const Icon(Icons.delete_forever_outlined, color: muted),
           title: const Text('Eliminar cuenta', style: TextStyle(color: muted)),
           onTap: () => _deleteAccount(context),
@@ -2676,6 +3094,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
 Future<void> openLegal(BuildContext context, String page) async {
   if (!await launchUrl(legalUrl(page), mode: LaunchMode.externalApplication) && context.mounted) {
     ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No se pudo abrir la página')));
+  }
+}
+
+Future<void> _logoutEverywhere(BuildContext context) async {
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (c) => AlertDialog(
+      title: const Text('¿Cerrar sesión en todos los dispositivos?'),
+      content: const Text('Saldrás de la web y de los celulares donde entraste, incluido este.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancelar')),
+        TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Cerrar en todos')),
+      ],
+    ),
+  );
+  if (ok != true || !context.mounted) return;
+  final messenger = ScaffoldMessenger.of(context);
+  final navigator = Navigator.of(context);
+  try {
+    await api.logoutAll();
+    navigator.popUntil((r) => r.isFirst);
+  } catch (e) {
+    messenger.showSnackBar(SnackBar(content: Text(errorText(e))));
   }
 }
 
@@ -2894,7 +3335,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> with Busy {
     final p = (n['payload'] as Map?) ?? {};
     return switch (n['type']) {
       'NEW_FOLLOWER' => '@${p['username']} empezó a seguirte',
-      'COMMENT' => '@${p['username']} comentó tu video',
+      'COMMENT' => '@${p['username']} ${p['reply'] == true ? 'respondió tu comentario' : 'comentó tu video'}',
       'LIVE_STARTED' => switch (p['audience'] ?? (p['closeFriends'] == true ? 'CLOSE_FRIENDS' : null)) {
           'FRIENDS' => 'Empezó un LIVE para amigos: ${p['title'] ?? ''}',
           'CLOSE_FRIENDS' => 'Empezó un LIVE para súper amigos: ${p['title'] ?? ''}',
@@ -2903,6 +3344,11 @@ class _NotificationsScreenState extends State<NotificationsScreen> with Busy {
       'ORDER_UPDATED' => orderNotice('${p['status']}'),
       'SYSTEM' => switch (p['kind']) {
           'AD' => '${p['message']}',
+          'LIVE_SCHEDULED' => '@${p['host']} programó un LIVE: ${p['title']}',
+          'LIVE_REMINDER' when p['mine'] == true => 'Tu LIVE «${p['title']}» empieza en 10 minutos',
+          'LIVE_REMINDER' => '@${p['host']} empieza pronto: ${p['title']}',
+          'HOLD_EXPIRING' => 'Tu bolsa está por vencer: págala antes de que se libere',
+          'PAY_EXPIRING' => 'Tu pedido está por vencer: sube tu comprobante',
           'COMMUNITY_PAYMENT_PENDING' => 'Tienes un pago de membresía por revisar en tu comunidad',
           'COMMUNITY_PAYMENT_CULQI' => 'Recibiste un pago de membresía con tarjeta o Yape',
           'COMMUNITY_PAYMENT_APPROVED' => 'Aprobaron tu pago: ya tienes acceso a la comunidad por 30 días',
@@ -2939,6 +3385,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> with Busy {
                     leading: Icon(n['readAt'] == null ? Icons.circle : Icons.circle_outlined, size: 12, color: brandCoral),
                     title: Text(_text(n)),
                     subtitle: Text('${n['createdAt']}'.substring(0, 10)),
+                    onTap: () => openNotice(context, n['type'], ((n['payload'] as Map?) ?? {}).cast<String, dynamic>()),
                   ),
               ]),
       );
@@ -3343,7 +3790,7 @@ class _StoreProductsState extends State<StoreProducts> with Busy {
   }
 }
 
-/// Enlace público del perfil: una página web que abre la app (sirve para el QR y para WhatsApp).
+/// Enlace público del perfil: una página web que abre la app (sirve para el QR y para compartir).
 String profileLink(String username) => '${apiUrl.replaceFirst(RegExp(r'/api/v1/?$'), '')}/u/${Uri.encodeComponent(username)}';
 
 /// Enlace público a un short: abre su página web, y desde ahí el short en la app.
